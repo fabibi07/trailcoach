@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import polars as pl
@@ -178,7 +179,7 @@ def _pace_min_km(s: pl.Series) -> pl.Series:
         pace = 16.6666667 / v
         return None if pace > 20 else pace
 
-    return s.map_elements(_to_pace, return_dtype=pl.Float64)
+    return cast(pl.Series, s.map_elements(_to_pace, return_dtype=pl.Float64))
 
 
 @app.get("/v1/activities/{activity_id}/timeseries")

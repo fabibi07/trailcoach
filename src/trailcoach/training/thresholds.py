@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import cast
 from uuid import UUID
 
 import numpy as np
@@ -162,7 +163,7 @@ def _read_stream(path: str) -> pl.DataFrame | None:
 
 
 def _arr(df: pl.DataFrame, col: str) -> np.ndarray:
-    return df[col].cast(pl.Float64).fill_null(np.nan).to_numpy()
+    return cast(np.ndarray, df[col].cast(pl.Float64).fill_null(np.nan).to_numpy())
 
 
 def collect_threshold_inputs(
