@@ -38,6 +38,9 @@
     table.nowrap-first td:first-child { white-space:nowrap; }
     .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:.75rem; }
     .card { background:#0f172a66; border-radius:.5rem; padding:.75rem; text-align:center; }
+    .card.clickable { cursor:pointer; border:1px solid transparent; transition:border-color .15s, background .15s; }
+    .card.clickable:hover { border-color:var(--accent); background:#0f172a; }
+    .card.active-card { border-color:var(--accent); background:#0f172a; }
     .card .value { font-size:1.5rem; font-weight:700; }
     .card .label { font-size:.75rem; color:var(--muted); margin-top:.25rem; }
     .chart { width:100%; height:320px; }
@@ -127,8 +130,8 @@
       <div class="panel">
         <h2>Evolución de umbrales</h2>
         <p class="help"><b>Arriba, ritmo umbral</b>: el ritmo que sostienes ~1 h (más arriba = más rápido). Cada escalón es un cambio mensual; la línea gris punteada es tu mejor valor. <b>Abajo, pulso</b>: <b>LTHR</b> (pulso a ritmo umbral), <b>FC máx</b> y <b>FC reposo</b>; si el de reposo sube, puede ser fatiga o enfermedad.</p>
-        <div id="thresholds" class="chart" style="height:180px"></div>
-        <div id="thresholds-hr" class="chart" style="height:200px"></div>
+        <div id="thresholds" class="chart" style="height:220px"></div>
+        <div id="thresholds-hr" class="chart" style="height:230px"></div>
       </div>
       <div class="panel">
         <h2>Intensidad semanal por pulso</h2>
@@ -433,7 +436,75 @@
             <div class="label">FC umbral (LTHR)<br><span class="muted">${thresholds.lthr_bpm?.valid_from || ''}</span></div>
           </div>
         </div>
+        <div id="card-detail" style="display:none"></div>
       `;
+      // tarjetas tipo botón: clic expande la explicación completa de cada métrica
+      // la tarjeta de componentes (span 2) solo existe si hay datos; sin ella los índices corren
+      const hasComp = !!panel.querySelector('.cards .card[style*="span 2"]');
+      const keys = ['readiness', ...(hasComp ? [null] : []), 'acwr', 'monotony', 'ctl', 'atl', 'tsb', 'load7', 'km7', 'asc7', 'load28', 'km28', 'asc28', 'ftp', 'lthr'];
+      panel.querySelectorAll('.cards .card').forEach((c, i) => {
+        const k = keys[i];
+        if (!k) return;
+        c.classList.add('clickable');
+        c.title = 'Clic para ver la explicación completa';
+        c.onclick = () => toggleCardDetail(k, c, s);
+      });
+    }
+
+    // Explicaciones completas por métrica: qué es, cómo se calcula y qué hacer.
+    // Reciben el estado real para interpretar el valor actual, no texto genérico.
+    function cardExplanation(k, s) {
+      const R = s.readiness || {}, A = s.acwr || {}, F = s.foster || {};
+      const z = { sweet_spot: 'en rango seguro: la progresión es sostenible', high: 'subiendo rápido: conviene no aumentar más esta semana', danger: 'zona de riesgo: la carga subió demasiado rápido, baja el volumen', low: 'descarga: estás recuperando o detraneando', unknown: 'sin datos suficientes' }[A.zone || 'unknown'];
+      const INFO = {
+        readiness: ['Readiness — qué tan listo estás hoy',
+          `Mezcla tu HRV de anoche (45 %), tus horas de sueño (30 %) y tu forma acumulada (25 %) en un 0-100. <b>Tu valor: ${R.score ?? '-'} (${R.label || '-'})</b>. Sobre 75 puedes hacer calidad; 55-75 normal; 35-55 mejor suave; bajo 35 el cuerpo pide descanso. No es una orden: es una señal más. El desglose con barras está en la tarjeta "Por qué este readiness".`],
+        acwr: ['ACWR — carga aguda vs. crónica',
+          `Compara la carga de esta semana con tu promedio de 4 semanas. <b>Tu valor: ${fmt(A.value, 2)} — ${z}</b>. Entre 0,8 y 1,3 la carga progresa de forma segura; sobre 1,5 el riesgo de lesión sube porque el cuerpo no alcanza a adaptarse. Bajo 0,6 por varias semanas pierdes forma. No mide qué tan fuerte eres, solo qué tan rápido cambia la carga.`],
+        monotony: ['Monotonía y strain (Foster)',
+          `Monotonía = qué tan parecida es la carga día a día esta semana (1 = todos los días iguales). Strain = carga × monotonía. <b>Tu monotonía: ${fmt(F.monotony, 2)}, strain ${fmtInt(F.strain)}</b>. Semanas con todos los días parecidos y sin días suaves elevan el strain; sobre ~5000 se asocia a más lesiones en estudios de equipos. La receta: alternar días duros y suaves.`],
+        ctl: ['Fitness (CTL)',
+          `Promedio ponderado de tu carga de las últimas ~6 semanas: tu "base" de forma. <b>Tu valor: ${fmt(s.fitness?.ctl, 1)}</b>. Sube lento y baja lento. Lo importante es la tendencia de meses, no el número absoluto: solo es comparable contigo mismo. Una subida sostenida de más de ~5-7 por semana suele ser demasiado.`],
+        atl: ['Fatiga (ATL)',
+          `Promedio de tu carga de los últimos ~7 días: el cansancio reciente. <b>Tu valor: ${fmt(s.fatigue?.atl, 1)}</b>. Sube y baja rápido. Después de una semana dura es normal que supere al fitness; antes de una carrera quieres que baje para llegar fresco.`],
+        tsb: ['Forma (TSB) = fitness − fatiga',
+          `<b>Tu valor: ${fmt(s.form?.tsb, 1)}</b>. Negativo: estás cargando (normal en bloques duros). Entre +5 y +25: fresco, ideal para el día de carrera. Muy positivo por mucho tiempo: estás detraneando. Se usa para planificar el taper: bajar volumen hasta llegar al rango positivo.`],
+        load7: ['Carga de los últimos 7 días',
+          `Suma de la carga (TSS) de la semana. <b>Tu valor: ${fmt(s.last_7d?.load, 0)}</b>. Referencia cruda: bajo 200 suave, 200-400 moderada, 400-600 alta, sobre 600 muy alta para sostener — pero lo que importa es compararla con tu propio promedio de 4 semanas (eso es el ACWR).`],
+        km7: ['Km de los últimos 7 días',
+          `<b>Tu valor: ${fmt(s.last_7d?.distance_km, 1)} km</b>. En trail los km engañan: 30 km con 2.000 m de D+ no son lo mismo que 30 km en llano. Por eso conviene mirarlos junto al D+ y a las horas, nunca solos.`],
+        asc7: ['D+ de los últimos 7 días',
+          `<b>Tu valor: ${fmtInt(s.last_7d?.ascent_m)} m</b>. El desnivel semanal es la métrica más importante del trail: tus piernas se adaptan a la montaña subiendo metros, no km. Compáralo con el D+ de tu carrera objetivo (panel Carrera).`],
+        load28: ['Carga de los últimos 28 días',
+          `<b>Tu valor: ${fmt(s.last_28d?.load, 0)}</b>. El mes completo suaviza las semanas buenas y malas: es la base con que se compara la semana actual en el ACWR.`],
+        km28: ['Km de los últimos 28 días',
+          `<b>Tu valor: ${fmt(s.last_28d?.distance_km, 1)} km</b> (~${fmt((s.last_28d?.distance_km || 0) / 4, 1)} km/semana). La regla práctica: no subir más de ~10 % semanal.`],
+        asc28: ['D+ de los últimos 28 días',
+          `<b>Tu valor: ${fmtInt(s.last_28d?.ascent_m)} m</b> (~${fmtInt((s.last_28d?.ascent_m || 0) / 4)} m/semana). Si tu carrera pide más D+ que esto por semana, el plan de carrera lo irá subiendo de a poco.`],
+        ftp: ['Ritmo umbral (min/km)',
+          `<b>Tu valor: ${thresholds.ftp_pace_mps ? fmtPace(16.6666667 / thresholds.ftp_pace_mps.value) : '-'}</b>, vigente desde ${thresholds.ftp_pace_mps?.valid_from || '-'}. Es el ritmo que podrías sostener ~1 hora en ruta/pista; se deriva de tus mejores esfuerzos continuos de 20-30 min validados por pulso. De él depende el rTSS: si está muy lento, tus cargas se inflan. Si el aviso dice que está envejecido, conviene hacer un test de 20-30 min fuerte.`],
+        lthr: ['FC umbral (LTHR)',
+          `<b>Tu valor: ${lthr} ppm</b>, vigente desde ${thresholds.lthr_bpm?.valid_from || '-'}. El pulso que podrías sostener ~1 hora. Define tus zonas de intensidad y el HRSS (la carga de tus trails). Sube poco con el entrenamiento; si cambia tu FC máxima o haces un test de 30 min, conviene revisarlo.`],
+      };
+      return INFO[k];
+    }
+
+    let openCard = null;
+    function toggleCardDetail(k, cardEl, s) {
+      const detail = document.getElementById('card-detail');
+      if (openCard === k) {
+        detail.style.display = 'none';
+        openCard = null;
+        cardEl.classList.remove('active-card');
+        return;
+      }
+      const info = cardExplanation(k, s);
+      if (!info) return;
+      document.querySelectorAll('.active-card').forEach(x => x.classList.remove('active-card'));
+      cardEl.classList.add('active-card');
+      detail.style.display = 'block';
+      detail.innerHTML = `<div class="insight info" style="margin-top:.75rem"><div class="t">${info[0]}</div><div class="m">${info[1]}</div></div>`;
+      openCard = k;
     }
 
     async function renderPmc() {
@@ -528,7 +599,7 @@
         tooltip: { trigger: 'axis', formatter: p => `${p[0].value[0]}<br>Ritmo umbral: ${fmtPace(p[0].value[1])} min/km` },
         grid: { left: 55, right: 20, top: 20, bottom: 25 },
         xAxis: { type: 'time', ...axisStyle, splitLine: { show: false } },
-        yAxis: { type: 'value', inverse: true, scale: true, name: 'min/km', ...axisStyle, axisLabel: { color: '#94a3b8', formatter: v => fmtPace(v) } },
+        yAxis: { type: 'value', inverse: true, scale: true, name: 'min/km', ...axisStyle, splitNumber: 4, axisLabel: { color: '#94a3b8', formatter: v => fmtPace(v), hideOverlap: true } },
         series: [{ name: 'Ritmo umbral', type: 'line', step: 'end', data: pace, symbol: 'circle', symbolSize: 6, lineStyle: { color: '#f59e0b', width: 2 },
           markLine: bestPace ? { silent: true, symbol: 'none', lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { formatter: `mejor ${fmtPace(bestPace)}`, color: '#94a3b8' }, data: [{ yAxis: bestPace }] } : undefined }]
       }, true);
@@ -750,7 +821,7 @@
         legend: { textStyle: { color: '#cbd5e1' }, top: 0 },
         grid: { left: 55, right: 20, top: 30, bottom: 30 },
         xAxis: { type: 'category', data: d.monthly.map(m => m.month), ...axisStyle, splitLine: { show: false } },
-        yAxis: { type: 'value', inverse: true, scale: true, name: 'min/km', ...axisStyle, axisLabel: { color: '#94a3b8', formatter: v => fmtPace(v) } },
+        yAxis: { type: 'value', inverse: true, scale: true, name: 'min/km', ...axisStyle, splitNumber: 4, axisLabel: { color: '#94a3b8', formatter: v => fmtPace(v), hideOverlap: true } },
         series: bestDefs.map(([k, n, km], i) => ({ name: n, type: 'line', connectNulls: true, data: d.monthly.map(m => m[k] ? m[k] / 60 / km : null), lineStyle: { color: colors[i] }, itemStyle: { color: colors[i] } }))
       }, true);
     }
