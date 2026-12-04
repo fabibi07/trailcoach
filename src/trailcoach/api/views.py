@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -299,6 +300,79 @@ def training_effect(weeks: int = 16) -> list[dict[str, Any]]:
 
 
 TE_METRICS = ("aerobic_training_effect", "anaerobic_training_effect")
+
+
+# --- Sincronización manual desde el dashboard ---------------------------------
+
+_sync_state: dict[str, Any] = {
+    "running": False,
+    "started_at": None,
+    "finished_at": None,
+    "exit_code": None,
+    "process": None,
+}
+
+
+def _sync_status() -> dict[str, Any]:
+    proc = _sync_state.get("process")
+    if proc is not None and _sync_state["running"]:
+        code = proc.poll()
+        if code is not None:
+            _sync_state["running"] = False
+            _sync_state["exit_code"] = code
+            _sync_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
+            _sync_state["process"] = None
+    return {k: v for k, v in _sync_state.items() if k != "process"}
+
+
+@router.get("/v1/sync/status")
+def sync_status() -> dict[str, Any]:
+    """Estado de la última sincronización lanzada desde el dashboard."""
+    return _sync_status()
+
+
+@router.post("/v1/sync")
+def sync_now() -> dict[str, Any]:
+    """Lanza `sync-daily` en segundo plano (misma lógica de la tarea programada).
+
+    Corre como proceso aparte para no bloquear la API: la importación de
+    Garmin puede tardar minutos. Solo una sincronización a la vez.
+    """
+    import subprocess
+    import sys
+
+    _sync_status()  # refresca por si el proceso anterior ya terminó
+    if _sync_state["running"]:
+        return {"started": False, "reason": "ya hay una sincronización en curso", **_sync_status()}
+
+    with get_db() as db:
+        athlete = _athlete(db)
+        athlete_id = str(athlete.id)
+
+    log_dir = Path("logs")
+    log_dir.mkdir(exist_ok=True)
+    log_file = open(log_dir / "sync_dashboard.log", "a", encoding="utf-8")  # noqa: SIM115
+    proc = subprocess.Popen(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "trailcoach.cli.main",
+            "sync-daily",
+            "--athlete-id",
+            athlete_id,
+        ],
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        cwd=str(settings.processed_root_path.parent.parent),
+    )
+    _sync_state.update(
+        running=True,
+        started_at=datetime.now().isoformat(timespec="seconds"),
+        finished_at=None,
+        exit_code=None,
+        process=proc,
+    )
+    return {"started": True, **_sync_status()}
 
 
 @router.get("/v1/segments/repeats")

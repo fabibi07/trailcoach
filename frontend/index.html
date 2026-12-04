@@ -73,7 +73,12 @@
   </style>
 </head>
 <body>
-  <h1>TrailCoach <span class="muted">Fase 2 — Training Engine + UI</span></h1>
+  <h1>TrailCoach <span class="muted">Fase 2 — Training Engine + UI</span>
+    <span style="float:right; font-size:.85rem; font-weight:normal">
+      <button id="sync-btn" class="primary" onclick="startSync()">Sincronizar ahora</button>
+      <span id="sync-status" class="muted" style="margin-left:.5rem"></span>
+    </span>
+  </h1>
   <div class="tabs">
     <button class="tab active" data-tab="dashboard">Resumen</button>
     <button class="tab" data-tab="recovery">Recuperación</button>
@@ -330,6 +335,23 @@
       el.innerHTML = items.map(i => `<div class="insight ${i.level}"><div class="t">${i.title}</div><div class="m">${i.message}</div></div>`).join('');
     }
 
+    function renderReadinessComponents(comp) {
+      if (!comp || !Object.keys(comp).length) return '';
+      const NAMES = { hrv: 'HRV', sleep: 'Sueño', form: 'Forma' };
+      const rows = Object.entries(comp).map(([k, c]) => {
+        const pct = Math.round((c.frac || 0) * 100);
+        const color = pct >= 66 ? 'var(--ok)' : pct >= 40 ? 'var(--warn, #f59e0b)' : 'var(--danger)';
+        return `<div style="margin:.2rem 0">
+          <div class="muted" style="font-size:.75rem">${NAMES[k] || k} · ${c.detail || ''}</div>
+          <div style="background:#1e293b; border-radius:4px; height:6px; margin-top:2px">
+            <div style="background:${color}; width:${pct}%; height:6px; border-radius:4px"></div>
+          </div>
+        </div>`;
+      }).join('');
+      return `<div class="card" style="grid-column: span 2"><div class="label" style="margin-bottom:.3rem">Por qué este readiness</div>${rows}
+        <div class="muted" style="font-size:.72rem; margin-top:.3rem">Pesos: HRV 45 %, sueño 30 %, forma 25 % (se reparten si falta algún dato)</div></div>`;
+    }
+
     function renderAthleteState(s) {
       const thresholds = s.thresholds_active || {};
       const ftpPace = thresholds.ftp_pace_mps ? fmtPace(16.6666667 / thresholds.ftp_pace_mps.value) : '-';
@@ -345,6 +367,7 @@
             <div class="value" style="color:var(--accent)">${s.readiness?.score ?? '-'}</div>
             <div class="label">Readiness (0-100)<br><span class="tag ${readyTag}">${READY_ES[s.readiness?.label] || '-'}</span></div>
           </div>
+          ${renderReadinessComponents(s.readiness?.components)}
           <div class="card">
             <div class="value">${fmt(s.acwr?.value, 2)}</div>
             <div class="label">ACWR semana/mes<br><span class="tag ${acwrTag}">${ACWR_ES[s.acwr?.zone || 'unknown']}</span></div>
@@ -968,6 +991,50 @@
       [pmcChart, weeklyLoadChart, weeklyVolChart, thresholdsChart, ...Object.values(charts), ...profileCharts].forEach(c => c && c.resize());
     });
 
+    // --- Sincronización manual ---------------------------------------------
+    let syncTimer = null;
+
+    function fmtSyncTime(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      return d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function paintSyncStatus(st) {
+      const el = document.getElementById('sync-status');
+      const btn = document.getElementById('sync-btn');
+      if (st.running) {
+        btn.disabled = true;
+        el.textContent = 'sincronizando con Garmin… (puede tardar unos minutos)';
+      } else {
+        btn.disabled = false;
+        if (st.finished_at) {
+          el.textContent = st.exit_code === 0
+            ? `última sync OK a las ${fmtSyncTime(st.finished_at)}`
+            : `la sync falló (código ${st.exit_code}) — revisa logs/sync_dashboard.log`;
+        }
+      }
+    }
+
+    async function pollSync() {
+      const st = await fetch('/v1/sync/status').then(r => r.json());
+      paintSyncStatus(st);
+      if (st.running) {
+        syncTimer = setTimeout(pollSync, 5000);
+      } else if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+        if (st.exit_code === 0) setTimeout(() => location.reload(), 1500);
+      }
+    }
+
+    async function startSync() {
+      document.getElementById('sync-status').textContent = 'iniciando…';
+      const r = await fetch('/v1/sync', { method: 'POST' }).then(r => r.json());
+      if (!r.started) document.getElementById('sync-status').textContent = r.reason || '';
+      pollSync();
+    }
+
     loadDashboard();
     loadActivities();
     loadDedupeReviews();
@@ -978,6 +1045,10 @@
     loadRecovery();
     loadRace();
     loadBest();
+    fetch('/v1/sync/status').then(r => r.json()).then(st => {
+      paintSyncStatus(st);
+      if (st.running) pollSync();
+    }).catch(() => {});
   </script>
 </body>
 </html>

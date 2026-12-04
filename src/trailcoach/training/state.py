@@ -63,13 +63,14 @@ def readiness(
     hrv_high: float | None,
     sleep_h: float | None,
     tsb: float | None,
-) -> dict[str, float | int | str | None]:
+) -> dict[str, object]:
     """Readiness 0-100 desde datos ya calculados: HRV (45%), sueño (30%), forma (25%).
 
     Cada componente es una proporción 0-1; si falta, su peso se reparte entre
     los presentes. No se inventan valores faltantes.
     """
     parts: list[tuple[float, float]] = []
+    components: dict[str, dict[str, float | str | None]] = {}
 
     if hrv_ms is not None and hrv_low is not None and hrv_high is not None and hrv_high > hrv_low:
         if hrv_ms <= hrv_low:
@@ -78,20 +79,36 @@ def readiness(
             frac = 1.0
         else:
             frac = 0.5 + 0.5 * (hrv_ms - hrv_low) / (hrv_high - hrv_low)
-        parts.append((min(max(frac, 0.0), 1.0), 0.45))
+        frac = min(max(frac, 0.0), 1.0)
+        parts.append((frac, 0.45))
+        components["hrv"] = {
+            "frac": round(frac, 2),
+            "weight": 0.45,
+            "detail": f"HRV {hrv_ms:.0f} ms vs. rango habitual {hrv_low:.0f}-{hrv_high:.0f} ms",
+        }
 
     if sleep_h is not None:
         # 9 h o más = 1.0; 5 h o menos = 0.0; lineal entre medio.
         frac = min(max((sleep_h - 5.0) / 4.0, 0.0), 1.0)
         parts.append((frac, 0.30))
+        components["sleep"] = {
+            "frac": round(frac, 2),
+            "weight": 0.30,
+            "detail": f"sueño {sleep_h:.1f} h (5 h = 0 %, 9 h = 100 %)",
+        }
 
     if tsb is not None:
         # TSB -30 o peor = 0; +20 o mejor = 1; lineal.
         frac = min(max((tsb + 30.0) / 50.0, 0.0), 1.0)
         parts.append((frac, 0.25))
+        components["form"] = {
+            "frac": round(frac, 2),
+            "weight": 0.25,
+            "detail": f"forma TSB {tsb:+.0f} (-30 = 0 %, +20 = 100 %)",
+        }
 
     if not parts:
-        return {"score": None, "label": "sin datos"}
+        return {"score": None, "label": "sin datos", "components": {}}
     total_w = sum(w for _, w in parts)
     score = round(100 * sum(f * w for f, w in parts) / total_w)
     if score >= 75:
@@ -102,4 +119,4 @@ def readiness(
         label = "bajo"
     else:
         label = "descansar"
-    return {"score": score, "label": label}
+    return {"score": score, "label": label, "components": components}
