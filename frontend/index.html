@@ -648,7 +648,21 @@
         <table><thead><tr><th>Indicador</th><th>Tú (4 sem.)</th><th>Referencia</th></tr></thead><tbody>
         ${p.checks.map(c => `<tr><td class="check ${c.ok ? 'ok' : 'no'}">${c.label}</td><td>${c.current} ${c.unit}</td><td>${c.target} ${c.unit}</td></tr>`).join('')}
         </tbody></table>
-        <p class="help" style="margin-top:.5rem">Referencias: tirada larga ≈ 65 % del tiempo de carrera (máx. 5 h); D+ semanal ≈ D+ de la carrera; km semanales ≈ 1,2 × distancia (máx. 100). ${tsbOk ? '' : ''}</p>`;
+        <p class="help" style="margin-top:.5rem">Referencias: tirada larga ≈ 65 % del tiempo de carrera (máx. 5 h); D+ semanal ≈ D+ de la carrera; km semanales ≈ 1,2 × distancia (máx. 100). ${tsbOk ? '' : ''}</p>
+        ${p.predicted_time ? `<h3 style="margin:.8rem 0 .3rem">Predicción de tiempo (estimada)</h3>
+        <div class="cards">
+          <div class="card"><div class="muted">Optimista</div><div class="value">${fmt(p.predicted_time.low_h, 1)} h</div><div class="muted">tu mejor 25 % de ritmos</div></div>
+          <div class="card"><div class="muted">Central</div><div class="big">${fmt(p.predicted_time.mid_h, 1)} h</div><div class="muted">tu ritmo típico</div></div>
+          <div class="card"><div class="muted">Conservadora</div><div class="value">${fmt(p.predicted_time.high_h, 1)} h</div><div class="muted">tu 25 % más lento</div></div>
+        </div>
+        <p class="help"><b>Estimación</b> desde tus ${p.predicted_time.samples} actividades largas de los últimos 90 días (${p.predicted_time.method}). No considera clima, terreno técnico ni tu día de forma; úsala como rango, no como promesa.</p>` : '<p class="help" style="margin-top:.5rem">Predicción de tiempo aún no disponible: se necesitan al menos 3 actividades largas (≥1 h) en los últimos 90 días.</p>'}
+        ${(p.weekly_targets || []).length ? `<h3 style="margin:.8rem 0 .3rem">Plan semanal orientativo</h3>
+        <table><thead><tr><th>Semana</th><th>Km</th><th>D+ (m)</th><th>Fase</th></tr></thead><tbody>
+        ${p.weekly_targets.map(w => `<tr><td>${fmtDate(w.week_start)}</td><td>${fmt(w.km_target, 0)}</td><td>${fmtInt(w.ascent_target_m)}</td><td>${w.is_race_week ? '<b>carrera</b>' : w.phase}</td></tr>`).join('')}
+        </tbody></table>
+        <p class="help">Progresión máx. 10 % semanal hasta el taper; en taper se recorta 30-50 %. Es una guía de volumen, no una prescripción: si el cuerpo pide menos, manda el cuerpo.</p>` : ''}
+        ${(p.taper_checklist || []).length ? `<h3 style="margin:.8rem 0 .3rem">Checklist de taper</h3>
+        <table><tbody>${p.taper_checklist.map(t => `<tr><td style="white-space:nowrap">${fmtDate(t.date)}</td><td>${t.label}</td></tr>`).join('')}</tbody></table>` : ''}`;
     }
     async function loadRace() { renderRace((await fetch('/v1/race-goal').then(r => r.json())).race); }
     async function saveRace() {

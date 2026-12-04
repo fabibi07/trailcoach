@@ -464,6 +464,32 @@ def _race_payload(db, athlete: Athlete, goal: RaceGoal) -> dict[str, Any]:
     )
     longest = max(acts, key=lambda a: float(a.duration_moving_s or 0), default=None)
     last28 = state["last_28d"]
+    # ritmo-esfuerzo real del atleta: actividades largas de los últimos 90 días
+    from trailcoach.training.race_plan import effort_ratio
+
+    start90 = today - timedelta(days=90)
+    acts90 = (
+        db.query(Activity)
+        .filter(
+            Activity.athlete_id == athlete.id,
+            Activity.superseded_by.is_(None),
+            Activity.sport.in_({"running", "trail_running", "hiking"}),
+            Activity.start_time_utc >= datetime.combine(start90, datetime.min.time()),
+        )
+        .all()
+    )
+    ratios = [
+        r
+        for a in acts90
+        if (
+            r := effort_ratio(
+                float(a.distance_m or 0) / 1000,
+                float(a.ascent_m or 0),
+                float(a.duration_moving_s or 0) / 3600,
+            )
+        )
+        is not None
+    ]
     plan = build_plan(
         today=today,
         race_date=goal.race_date,
@@ -476,6 +502,7 @@ def _race_payload(db, athlete: Athlete, goal: RaceGoal) -> dict[str, Any]:
         weekly_avg_ascent_m=last28["ascent_m"] / 4,
         longest_h_28d=float(longest.duration_moving_s or 0) / 3600 if longest else 0.0,
         longest_km_28d=float(longest.distance_m or 0) / 1000 if longest else 0.0,
+        effort_ratios=ratios,
     )
     return {
         "goal": {
