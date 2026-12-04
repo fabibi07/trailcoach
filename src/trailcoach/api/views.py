@@ -375,6 +375,45 @@ def sync_now() -> dict[str, Any]:
     return {"started": True, **_sync_status()}
 
 
+@router.get("/v1/readiness/history")
+def readiness_history(days: int = 30) -> list[dict[str, Any]]:
+    """Evolución diaria del readiness: HRV y sueño del día + TSB de ese día.
+
+    Los días sin datos suficientes quedan con score None (el gráfico muestra
+    el hueco) en vez de inventar valores.
+    """
+    from trailcoach.db.models import TrainingMetricDaily
+    from trailcoach.training.state import readiness
+
+    with get_db() as db:
+        athlete = _athlete(db)
+        today = date.today()
+        series = wellness_series(db, athlete.id, days, today)
+        tsb_by_day = {
+            r.date: float(r.tsb)
+            for r in db.query(TrainingMetricDaily)
+            .filter(
+                TrainingMetricDaily.athlete_id == athlete.id,
+                TrainingMetricDaily.date >= today - timedelta(days=days),
+                TrainingMetricDaily.tsb.isnot(None),
+            )
+            .all()
+        }
+        out = []
+        for row in series:
+            d = row["date"]
+            day = date.fromisoformat(d) if isinstance(d, str) else d
+            r = readiness(
+                hrv_ms=row.get("hrv_ms"),
+                hrv_low=row.get("hrv_baseline_low_ms"),
+                hrv_high=row.get("hrv_baseline_high_ms"),
+                sleep_h=row.get("sleep_h"),
+                tsb=tsb_by_day.get(day),
+            )
+            out.append({"date": d, "score": r["score"], "label": r["label"]})
+        return out
+
+
 @router.get("/v1/segments/repeats")
 def segment_repeats(days: int = 365) -> dict[str, Any]:
     """Subidas repetidas entre actividades, por firma de perfil (estimado, sin GPS)."""

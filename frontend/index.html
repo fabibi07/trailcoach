@@ -181,6 +181,11 @@
         <p class="help">Respiraciones por minuto durante el sueño. En adultos lo habitual dormido es ~12-20; lo importante es <b>tu</b> línea base. Una subida sostenida de 2-3 resp/min sobre tu normal puede anticipar enfermedad o mucha fatiga.</p>
         <div id="resp-chart" class="chart"></div>
       </div>
+      <div class="panel">
+        <h2>Evolución del readiness</h2>
+        <p class="help">Qué tan listo estabas cada día (0-100) según HRV + sueño + forma de ese día. Úsalo en tendencia: varios días seguidos bajo 40 sugieren bajar la carga aunque te sientas bien. Los huecos son días sin datos suficientes.</p>
+        <div id="readiness-chart" class="chart"></div>
+      </div>
     </div>
   </div>
 
@@ -646,6 +651,21 @@
           { name: 'Nocturna', type: 'line', data: series.map(d => d.respiration_sleep_brpm), showSymbol: false, connectNulls: true, lineStyle: { color: '#06b6d4', width: 2 }, itemStyle: { color: '#06b6d4' } },
           { name: 'Diurna prom.', type: 'line', data: series.map(d => d.respiration_day_brpm), showSymbol: false, connectNulls: true, lineStyle: { color: '#94a3b8', type: 'dashed' }, itemStyle: { color: '#94a3b8' } }
         ] }, true);
+
+      const hist = await fetch('/v1/readiness/history?days=30').then(r => r.json()).catch(() => []);
+      if (hist.length) {
+        chartOf('readiness-chart').setOption({ ...base,
+          yAxis: { type: 'value', min: 0, max: 100, ...axisStyle },
+          series: [
+            { name: 'Readiness', type: 'line', data: hist.map(d => d.score), showSymbol: false, connectNulls: false,
+              lineStyle: { color: '#a78bfa', width: 2 }, itemStyle: { color: '#a78bfa' },
+              areaStyle: { color: '#a78bfa18' },
+              markLine: { silent: true, symbol: 'none', lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { color: '#94a3b8' },
+                data: [{ yAxis: 55, label: { formatter: 'moderado' } }] } }
+          ],
+          xAxis: { type: 'category', data: hist.map(d => d.date), ...axisStyle, splitLine: { show: false } }
+        }, true);
+      }
     }
 
     const phaseNames = { build: 'Construcción', peak: 'Bloque específico', taper: 'Taper (bajar carga)', race_week: 'Semana de carrera', done: 'Terminada' };
