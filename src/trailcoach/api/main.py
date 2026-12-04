@@ -8,7 +8,7 @@ from typing import cast
 from uuid import UUID
 
 import polars as pl
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
@@ -229,7 +229,7 @@ def _pace_min_km(s: pl.Series) -> pl.Series:
 def get_timeseries(
     activity_id: UUID,
     channels: str | None = None,
-    max_points: int = 2000,
+    max_points: int = Query(default=2000, ge=10, le=20000),
 ):
     """Return downsampled timeseries for an activity, with derived running channels."""
     from trailcoach.core.config import settings
@@ -374,8 +374,9 @@ def athlete_state():
 def athlete_state_data(db, athlete: Athlete) -> dict:
     """Estado del atleta calculado (base del dashboard y del Coach IA)."""
     today = date.today()
-    week_start = today - timedelta(days=7)
-    month_start = today - timedelta(days=28)
+    # ventanas inclusivas: "últimos 7 días" = hoy y los 6 anteriores (7 fechas)
+    week_start = today - timedelta(days=6)
+    month_start = today - timedelta(days=27)
 
     pmc = (
         db.query(TrainingMetricDaily)

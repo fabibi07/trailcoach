@@ -127,7 +127,32 @@ def set_threshold(
     notes: str | None = None,
     confidence: float | None = None,
 ) -> AthleteThreshold:
-    """Insert a new versioned threshold and close the previous open one."""
+    """Insert a new versioned threshold and close the previous open one.
+
+    Si ya existe un umbral del mismo tipo y fecha efectiva, lo actualiza en
+    vez de chocar con la restricción única (upsert, como documenta el CLI).
+    """
+    same_day = (
+        db.query(AthleteThreshold)
+        .filter(
+            AthleteThreshold.athlete_id == athlete_id,
+            AthleteThreshold.kind == kind,
+            AthleteThreshold.valid_from == valid_from,
+        )
+        .first()
+    )
+    if same_day is not None:
+        # un umbral manual jamás se sobrescribe con uno automático
+        if same_day.source not in AUTO_SOURCES and source in AUTO_SOURCES:
+            return same_day
+        same_day.value = value
+        same_day.unit = unit
+        same_day.source = source
+        same_day.notes = notes
+        same_day.confidence = confidence
+        db.flush()
+        return same_day
+
     prev = (
         db.query(AthleteThreshold)
         .filter(

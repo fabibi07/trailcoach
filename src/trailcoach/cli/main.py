@@ -92,6 +92,10 @@ def ingest_fitfiles(path: Path, athlete_id: str, dry_run: bool, ext: str):
     failed = 0
     try:
         for f in files:
+            if dry_run:
+                # simulación real: no se almacena el archivo ni se toca la base
+                click.echo(f"[dry-run] {f}")
+                continue
             try:
                 raw = store.store_file(
                     db=db,
@@ -101,17 +105,17 @@ def ingest_fitfiles(path: Path, athlete_id: str, dry_run: bool, ext: str):
                     athlete_id=athlete_uuid,
                     extension=".fit",
                 )
-                if dry_run:
-                    click.echo(f"[dry-run] {f}")
-                    continue
                 parsed = parser.parse_to_source_activity(db, raw, athlete_uuid)
+                # transacción por archivo: un FIT malo no deja datos parciales
+                # ni arrastra el trabajo de los archivos anteriores
+                db.commit()
                 activity_id = parsed.activity.id if parsed.activity else "n/a"
                 click.echo(f"  ok: {f.name} -> {activity_id}")
                 created += 1
             except Exception as e:
+                db.rollback()
                 failed += 1
                 click.echo(f"  FAIL: {f.name} -> {e}", err=True)
-        db.commit()
     except Exception:
         db.rollback()
         raise
@@ -504,7 +508,11 @@ def dedupe_reviews(status: str, limit: int):
 
 
 @cli.command()
-@click.option("--host", default="0.0.0.0")
+@click.option(
+    "--host",
+    default="127.0.0.1",
+    help="127.0.0.1 solo local; 0.0.0.0 expone en la red (sin autenticación).",
+)
 @click.option("--port", default=8000, type=int)
 @click.option("--reload", is_flag=True)
 def serve(host: str, port: int, reload: bool):
