@@ -859,7 +859,7 @@
         <div class="cards" style="margin-bottom:.5rem">
           ${card(fmt((tr.up_time_s || 0) / 60, 0) + ' min', `Subiendo (&gt;5 %) · ${fmt((tr.up_dist_m || 0) / 1000, 1)} km`)}
           ${card(fmt((tr.down_time_s || 0) / 60, 0) + ' min', `Bajando (&lt;-5 %) · ${fmt((tr.down_dist_m || 0) / 1000, 1)} km`)}
-          ${card(tr.best_vam_mh != null ? fmtInt(tr.best_vam_mh) + ' m/h', 'Mejor VAM 5 min')}
+          ${card(tr.best_vam_mh != null ? fmtInt(tr.best_vam_mh) + ' m/h' : '-', 'Mejor VAM 5 min')}
           ${card(tr.eccentric_load_est != null ? fmtInt(tr.eccentric_load_est) : '-', 'Carga excéntrica (estimada)')}
         </div>
         <p class="help"><b>VAM</b>: mejor ritmo de ascenso sostenido 5 min (metros verticales/hora). <b>Carga excéntrica</b>: metros de bajada por hora — <b>estimación heurística</b> para comparar tus sesiones, no una medida fisiológica. Las bajadas cargan el cuádriceps aunque el pulso baje.</p>
