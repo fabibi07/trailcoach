@@ -118,9 +118,11 @@ def recovery_insights(series: list[dict[str, Any]], today: date) -> list[Insight
 
     rhr_hist = [d["resting_hr"] for d in series[-31:-1] if d.get("resting_hr") is not None]
     rhr = last.get("resting_hr")
+    rhr_high = False
     if rhr is not None and len(rhr_hist) >= 7:
         base = median(rhr_hist)
-        if rhr - base >= RHR_DELTA_ALERT:
+        rhr_high = rhr - base >= RHR_DELTA_ALERT
+        if rhr_high:
             out.append(
                 Insight(
                     "resting_hr",
@@ -131,6 +133,38 @@ def recovery_insights(series: list[dict[str, Any]], today: date) -> list[Insight
                     "una enfermedad.",
                 )
             )
+
+    hrv_low_flag = hrv is not None and low is not None and hrv < low
+    resp_hist = [
+        d["respiration_sleep_brpm"]
+        for d in series[-31:-1]
+        if d.get("respiration_sleep_brpm") is not None
+    ]
+    resp = last.get("respiration_sleep_brpm")
+    resp_high = resp is not None and len(resp_hist) >= 7 and resp - median(resp_hist) >= 2.0
+    if rhr_high and hrv_low_flag:
+        extra = " y tu respiración nocturna también está alta" if resp_high else ""
+        out.append(
+            Insight(
+                "illness",
+                "alert",
+                "Posible enfermedad o sobrecarga",
+                f"Hoy combinas FC en reposo alta y HRV bajo tu rango{extra}. Es el patrón "
+                "típico de un resfrío empezando o de fatiga acumulada: hoy descansa, "
+                "hidrátate y reevalúa mañana antes de entrenar fuerte.",
+            )
+        )
+    elif resp_high:
+        out.append(
+            Insight(
+                "respiration",
+                "warn",
+                "Respiración nocturna alta",
+                f"Tu respiración de anoche ({resp:.1f} resp/min) está 2+ sobre tu mediana "
+                f"del mes ({median(resp_hist):.1f}). Si se repite con mal sueño o pulso alto, "
+                "puede anticipar una enfermedad.",
+            )
+        )
 
     sleeps = [d["sleep_h"] for d in series[-3:] if d.get("sleep_h") is not None]
     if len(sleeps) >= 2 and mean(sleeps) < SLEEP_MIN_H:

@@ -92,7 +92,7 @@
       </div>
       <div class="panel">
         <h2>Estado del atleta</h2>
-        <p class="help"><b>Fitness</b>: tu carga promedio de ~6 semanas; si sube, ganas base. <b>Fatiga</b>: tu carga de los últimos ~7 días. <b>Forma</b> = fitness − fatiga: negativa = cansado, positiva = fresco. Una sesión de 1 h a ritmo umbral suma ~100 de carga.</p>
+        <p class="help"><b>Readiness</b>: qué tan listo estás hoy (0-100) según HRV, sueño y forma; sobre 75 puedes hacer calidad, bajo 35 mejor descansar. <b>ACWR</b>: carga de esta semana vs tu promedio de 4 semanas; entre 0,8-1,3 es progresión segura, sobre 1,5 sube mucho el riesgo de lesión. <b>Monotonía</b>: qué tan parecida es la carga día a día; alta + strain alto = falta variación. <b>Fitness</b>: tu carga promedio de ~6 semanas. <b>Fatiga</b>: carga de ~7 días. <b>Forma</b> = fitness − fatiga.</p>
         <div id="athlete-state">Cargando...</div>
       </div>
     </div>
@@ -329,9 +329,25 @@
       const thresholds = s.thresholds_active || {};
       const ftpPace = thresholds.ftp_pace_mps ? fmtPace(16.6666667 / thresholds.ftp_pace_mps.value) : '-';
       const lthr = thresholds.lthr_bpm ? fmt(thresholds.lthr_bpm.value, 0) : '-';
+      const ACWR_ES = { sweet_spot: 'rango seguro', high: 'subiendo rápido', danger: 'riesgo alto', low: 'descarga', unknown: 'sin datos' };
+      const acwrTag = { sweet_spot: 'tag-green', high: 'tag-yellow', danger: 'tag-red', low: 'tag-blue', unknown: 'tag' }[s.acwr?.zone || 'unknown'];
+      const READY_ES = { listo: 'Listo para calidad', moderado: 'Moderado', bajo: 'Bajo, suave', descansar: 'Mejor descansar', 'sin datos': 'Sin datos' };
+      const readyTag = { listo: 'tag-green', moderado: 'tag-blue', bajo: 'tag-yellow', descansar: 'tag-red' }[s.readiness?.label] || 'tag';
       const panel = document.getElementById('athlete-state');
       panel.innerHTML = `
         <div class="cards">
+          <div class="card">
+            <div class="value" style="color:var(--accent)">${s.readiness?.score ?? '-'}</div>
+            <div class="label">Readiness (0-100)<br><span class="tag ${readyTag}">${READY_ES[s.readiness?.label] || '-'}</span></div>
+          </div>
+          <div class="card">
+            <div class="value">${fmt(s.acwr?.value, 2)}</div>
+            <div class="label">ACWR semana/mes<br><span class="tag ${acwrTag}">${ACWR_ES[s.acwr?.zone || 'unknown']}</span></div>
+          </div>
+          <div class="card">
+            <div class="value">${fmt(s.foster?.monotony, 2)}</div>
+            <div class="label">Monotonía 7d<br><span class="muted">${s.foster?.strain != null ? 'strain ' + fmtInt(s.foster.strain) : ''}</span></div>
+          </div>
           <div class="card">
             <div class="value" style="color:var(--ok)">${fmt(s.fitness?.ctl, 1)}</div>
             <div class="label">Fitness (CTL)<br><span class="muted">${s.ramp_rate_7d == null ? '' : (s.ramp_rate_7d >= 0 ? '+' : '') + fmt(s.ramp_rate_7d, 1) + ' en 7 días'}</span></div>

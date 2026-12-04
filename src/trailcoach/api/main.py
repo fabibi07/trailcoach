@@ -440,13 +440,57 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
         ftp_pace_source=pace.source if pace else None,
         last_activity=last_activity,
     )
-    rec = recovery_insights(wellness_series(db, athlete.id, 31, today), today)
+    wellness = wellness_series(db, athlete.id, 31, today)
+    rec = recovery_insights(wellness, today)
     stale_insights = []
     for stale in stale_thresholds(db, athlete.id, today):
         insight = stale_threshold_insight(stale)
         if insight is not None:
             stale_insights.append(asdict(insight))
-    insights = sort_insights([*(asdict(i) for i in rec), *insights, *stale_insights])
+
+    # Estado del atleta P4: ACWR, monotonía/strain y readiness.
+    from trailcoach.training.state import acwr, acwr_zone, foster, readiness
+
+    daily_rows = (
+        db.query(DailyLoad)
+        .filter(
+            DailyLoad.athlete_id == athlete.id,
+            DailyLoad.date >= week_start,
+            DailyLoad.date <= today,
+        )
+        .all()
+    )
+    by_day = {r.date: float(r.load_primary or 0) for r in daily_rows}
+    daily_loads = [by_day.get(today - timedelta(days=i), 0.0) for i in range(6, -1, -1)]
+    acwr_value = acwr(last_7d["load"], last_28d["load"])
+    zone = acwr_zone(acwr_value)
+    foster_metrics = foster(daily_loads)
+    last_w = wellness[-1] if wellness else {}
+    ready = readiness(
+        hrv_ms=last_w.get("hrv_ms"),
+        hrv_low=last_w.get("hrv_baseline_low_ms"),
+        hrv_high=last_w.get("hrv_baseline_high_ms"),
+        sleep_h=last_w.get("sleep_h"),
+        tsb=float(pmc.tsb) if pmc and pmc.tsb is not None else None,
+    )
+
+    health_insights: list[dict] = []
+    if foster_metrics["strain"] is not None and foster_metrics["strain"] > 5000:
+        health_insights.append(
+            {
+                "kind": "strain",
+                "level": "warn",
+                "title": "Semana monótona y densa",
+                "message": (
+                    f"Strain de Foster {foster_metrics['strain']:.0f} (monotonía "
+                    f"{foster_metrics['monotony']}): varios días seguidos de carga parecida "
+                    "sin días livianos. Alternar días duros y suaves reduce riesgo."
+                ),
+            }
+        )
+    insights = sort_insights(
+        [*(asdict(i) for i in rec), *insights, *stale_insights, *health_insights]
+    )
 
     return {
         "as_of": today.isoformat(),
@@ -464,6 +508,9 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
         if pmc
         else None,
         "ramp_rate_7d": pmc.ramp_rate_7d if pmc else None,
+        "acwr": {"value": acwr_value, "zone": zone},
+        "foster": foster_metrics,
+        "readiness": ready,
         "last_7d": last_7d,
         "last_28d": last_28d,
         "insights": insights,
