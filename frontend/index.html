@@ -29,6 +29,13 @@
     .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1rem; }
     .grid-1 { grid-template-columns: 1fr; }
     .panel { background:var(--panel); border-radius:.75rem; padding:1rem; }
+    .panel.wide { grid-column: 1 / -1; }
+    .panel .expand-btn { float:right; background:none; border:1px solid #334155; color:var(--muted); border-radius:.3rem; padding:.05rem .4rem; cursor:pointer; font-size:.8rem; }
+    .panel .expand-btn:hover { color:var(--text); border-color:var(--muted); }
+    .panel.expanded { position:fixed; inset:1.5rem; z-index:100; overflow:auto; box-shadow:0 0 0 100vmax #0f172acc; }
+    .panel.expanded .chart { height:calc(100vh - 12rem) !important; }
+    .panel.expanded .mini-chart { height:calc((100vh - 16rem) / 3) !important; }
+    table.nowrap-first td:first-child { white-space:nowrap; }
     .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:.75rem; }
     .card { background:#0f172a66; border-radius:.5rem; padding:.75rem; text-align:center; }
     .card .value { font-size:1.5rem; font-weight:700; }
@@ -44,7 +51,7 @@
     #profile-charts { display:flex; flex-direction:column; gap:.5rem; }
     .mini-chart { height:180px; width:100%; }
     .laps-wrap { max-height: 260px; overflow: auto; border: 1px solid #334155; border-radius: .25rem; }
-    table { width:100%; border-collapse:collapse; font-size:.85rem; }
+    table { width:100%; border-collapse:collapse; font-size:.92rem; }
     th, td { padding:.4rem; text-align:left; border-bottom:1px solid #334155; }
     th { color:var(--muted); }
     .tag { display:inline-block; padding:.1rem .4rem; border-radius:.25rem; font-size:.75rem; }
@@ -138,7 +145,7 @@
         <p class="help">Promedio semanal del efecto que reporta tu reloj (escala 0-5). <b>Aeróbico</b>: 1-2 mantienes, 2-3 mejoras base, 3-4 mejoras fuerte, sobre 4 es muy exigente para repetir seguido. <b>Anaeróbico</b>: estímulo de series/intensidad. Si el aeróbico semanal vive bajo 2 por semanas, la mayoría de tus sesiones son muy suaves o muy cortas para progresar.</p>
         <div id="training-effect" class="chart"></div>
       </div>
-      <div class="panel">
+      <div class="panel wide">
         <h2>Tus subidas repetidas</h2>
         <p class="help">Subidas que aparecen en 2+ actividades del último año, detectadas por su perfil (distancia, desnivel y pendiente). <b>Coincidencia estimada sin GPS</b>: sirve para ver si subes más rápido la misma cuesta. Compara el mejor tiempo con la media.</p>
         <div id="segment-repeats">Cargando...</div>
@@ -580,7 +587,7 @@
           el.innerHTML = '<span class="muted">Aún no se detectan subidas repetidas en el último año. Aparecerán cuando repitas una misma cuesta o cerro en actividades distintas.</span>';
           return;
         }
-        el.innerHTML = `<table><thead><tr><th>Subida</th><th>Veces</th><th>Mejor</th><th>Última</th><th>Progresión</th></tr></thead><tbody>${segs.slice(0, 8).map(s => {
+        el.innerHTML = `<table class="nowrap-first"><thead><tr><th>Subida</th><th>Veces</th><th>Mejor</th><th>Última</th><th>Progresión</th></tr></thead><tbody>${segs.slice(0, 8).map(s => {
           const entries = [...s.entries].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
           const last = entries[entries.length - 1];
           const first = entries[0];
@@ -1054,6 +1061,49 @@
       if (!r.started) document.getElementById('sync-status').textContent = r.reason || '';
       pollSync();
     }
+
+    // --- Paneles expandibles: botón "ampliar" en cada panel con gráfico -----
+    document.querySelectorAll('.panel').forEach(p => {
+      if (!p.querySelector('.chart')) return;
+      const btn = document.createElement('button');
+      btn.className = 'expand-btn';
+      btn.textContent = '⛶ ampliar';
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const opening = !p.classList.contains('expanded');
+        document.querySelectorAll('.panel.expanded').forEach(x => {
+          x.classList.remove('expanded');
+          const b = x.querySelector('.expand-btn');
+          if (b) b.textContent = '⛶ ampliar';
+        });
+        p.classList.toggle('expanded', opening);
+        btn.textContent = opening ? '✕ cerrar' : '⛶ ampliar';
+        document.body.style.overflow = opening ? 'hidden' : '';
+        setTimeout(() => {
+          p.querySelectorAll('.chart, .mini-chart').forEach(el => {
+            const inst = echarts.getInstanceByDom(el);
+            if (inst) inst.resize();
+          });
+        }, 60);
+      };
+      const h2 = p.querySelector('h2');
+      if (h2) h2.appendChild(btn);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      document.querySelectorAll('.panel.expanded').forEach(x => {
+        x.classList.remove('expanded');
+        const b = x.querySelector('.expand-btn');
+        if (b) b.textContent = '⛶ ampliar';
+        setTimeout(() => {
+          x.querySelectorAll('.chart, .mini-chart').forEach(el => {
+            const inst = echarts.getInstanceByDom(el);
+            if (inst) inst.resize();
+          });
+        }, 60);
+      });
+      document.body.style.overflow = '';
+    });
 
     loadDashboard();
     loadActivities();
