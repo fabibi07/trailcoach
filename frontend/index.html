@@ -811,6 +811,15 @@
         ? `<tr><td class="muted">Sin carga calculada</td><td></td><td class="muted">${(m.missing_reasons || []).map(r => LOAD_REASON_ES[r] || r).join(' · ')}</td></tr>`
         : '<tr><td class="muted">Sin carga calculada</td></tr>';
       const qflags = detail.quality_flags || [];
+      const tr = m.trail;
+      const trailHtml = tr ? `<h3 style="margin:1rem 0 .3rem">Análisis de terreno</h3>
+        <div class="cards" style="margin-bottom:.5rem">
+          ${card(fmt((tr.up_time_s || 0) / 60, 0) + ' min', `Subiendo (&gt;5 %) · ${fmt((tr.up_dist_m || 0) / 1000, 1)} km`)}
+          ${card(fmt((tr.down_time_s || 0) / 60, 0) + ' min', `Bajando (&lt;-5 %) · ${fmt((tr.down_dist_m || 0) / 1000, 1)} km`)}
+          ${card(tr.best_vam_mh != null ? fmtInt(tr.best_vam_mh) + ' m/h', 'Mejor VAM 5 min')}
+          ${card(tr.eccentric_load_est != null ? fmtInt(tr.eccentric_load_est) : '-', 'Carga excéntrica (estimada)')}
+        </div>
+        <p class="help"><b>VAM</b>: mejor ritmo de ascenso sostenido 5 min (metros verticales/hora). <b>Carga excéntrica</b>: metros de bajada por hora — <b>estimación heurística</b> para comparar tus sesiones, no una medida fisiológica. Las bajadas cargan el cuádriceps aunque el pulso baje.</p>` : '';
       const gaps = detail.streams?.gap_summary;
       const qbits = [];
       if (gaps?.time_gaps?.longest_s) qbits.push(`pausa máx. ${fmtDur(gaps.time_gaps.longest_s)}`);
@@ -845,6 +854,7 @@
         <p class="help"><b>Verde</b>: suave (&lt;90 % LTHR). <b>Amarillo</b>: medio/tempo. <b>Rojo</b>: sobre el umbral. Un rodaje debería ser casi todo verde.</p>
         <h3 style="margin:1rem 0 .3rem">Desacople aeróbico: ${dec == null ? '-' : fmt(dec, 1) + ' %'}</h3>
         <p class="help">Compara ritmo/pulso de la 1.ª y la 2.ª mitad. ${decTxt}</p>
+        ${trailHtml}
         ${dyn ? `<h3 style="margin:1rem 0 .3rem">Técnica de carrera (promedios)</h3><table><tbody>${dyn}</tbody></table>` : ''}
         ${detail.intervals?.length ? `<h3 style="margin:1rem 0 .3rem">Vueltas</h3><div class="laps-wrap"><table><thead><tr><th>#</th><th>Dist</th><th>Tiempo</th><th>Ritmo</th><th>D+</th><th>Pulso</th></tr></thead><tbody>${detail.intervals.map(i => `<tr><td>${i.seq}</td><td>${fmt(i.distance_km, 2)} km</td><td>${fmt(i.duration_min, 1)} min</td><td>${i.avg_speed_kmh ? fmtPace(60 / i.avg_speed_kmh) : (i.distance_km && i.duration_min ? fmtPace(i.duration_min / i.distance_km) : '-')}</td><td>${fmtInt(i.ascent_m)} m</td><td>${fmtInt(i.avg_hr)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
     }

@@ -36,6 +36,7 @@ from trailcoach.training.thresholds import get_thresholds
 router = APIRouter()
 
 INTENSITY_SPORTS = {"running", "trail_running", "hiking", "walking", "cycling"}
+TRAIL_SPORTS = {"trail_running", "hiking", "running"}
 ROAD_SUBSPORTS = {None, "generic", "track", "road", "street"}
 
 _stream_cache: dict[str, dict[str, np.ndarray]] = {}
@@ -148,7 +149,23 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
         ss = (
             db.query(ActivityStreamSet).filter(ActivityStreamSet.activity_id == activity_id).first()
         )
-        st = _streams(ss, ("t_s", "hr_bpm", "speed_mps")) if ss else None
+        cols = ("t_s", "hr_bpm", "speed_mps", "altitude_m", "distance_m")
+        st = _streams(ss, cols) if ss else None
+        out["trail"] = None
+        if st is not None and "altitude_m" in st and "distance_m" in st and a.sport in TRAIL_SPORTS:
+            from trailcoach.training.trail import best_vam, climb_split, eccentric_load_estimate
+
+            t, alt, dist = st["t_s"], st["altitude_m"], st["distance_m"]
+            split = climb_split(t, alt, dist)
+            duration_s = float(a.duration_moving_s or a.duration_elapsed_s or 0) or None
+            out["trail"] = {
+                **split,
+                "best_vam_mh": best_vam(t, alt),
+                "eccentric_load_est": eccentric_load_estimate(
+                    float(a.descent_m or 0) or None, duration_s
+                ),
+                "eccentric_is_estimate": True,
+            }
         if st and "hr_bpm" in st:
             lthr = get_thresholds(db, a.athlete_id, activity_day_py(a)).get("lthr_bpm")
             if lthr is not None:
