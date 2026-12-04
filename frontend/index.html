@@ -455,6 +455,9 @@
     // Reciben el estado real para interpretar el valor actual, no texto genérico.
     function cardExplanation(k, s) {
       const R = s.readiness || {}, A = s.acwr || {}, F = s.foster || {};
+      const th = s.thresholds_active || {};
+      const lthrV = th.lthr_bpm ? fmt(th.lthr_bpm.value, 0) : '-';
+      const ftpPaceV = th.ftp_pace_mps ? fmtPace(16.6666667 / th.ftp_pace_mps.value) : '-';
       const z = { sweet_spot: 'en rango seguro: la progresión es sostenible', high: 'subiendo rápido: conviene no aumentar más esta semana', danger: 'zona de riesgo: la carga subió demasiado rápido, baja el volumen', low: 'descarga: estás recuperando o detraneando', unknown: 'sin datos suficientes' }[A.zone || 'unknown'];
       const INFO = {
         readiness: ['Readiness — qué tan listo estás hoy',
@@ -482,9 +485,9 @@
         asc28: ['D+ de los últimos 28 días',
           `<b>Tu valor: ${fmtInt(s.last_28d?.ascent_m)} m</b> (~${fmtInt((s.last_28d?.ascent_m || 0) / 4)} m/semana). Si tu carrera pide más D+ que esto por semana, el plan de carrera lo irá subiendo de a poco.`],
         ftp: ['Ritmo umbral (min/km)',
-          `<b>Tu valor: ${thresholds.ftp_pace_mps ? fmtPace(16.6666667 / thresholds.ftp_pace_mps.value) : '-'}</b>, vigente desde ${thresholds.ftp_pace_mps?.valid_from || '-'}. Es el ritmo que podrías sostener ~1 hora en ruta/pista; se deriva de tus mejores esfuerzos continuos de 20-30 min validados por pulso. De él depende el rTSS: si está muy lento, tus cargas se inflan. Si el aviso dice que está envejecido, conviene hacer un test de 20-30 min fuerte.`],
+          `<b>Tu valor: ${ftpPaceV}</b>, vigente desde ${th.ftp_pace_mps?.valid_from || '-'}. Es el ritmo que podrías sostener ~1 hora en ruta/pista; se deriva de tus mejores esfuerzos continuos de 20-30 min validados por pulso. De él depende el rTSS: si está muy lento, tus cargas se inflan. Si el aviso dice que está envejecido, conviene hacer un test de 20-30 min fuerte.`],
         lthr: ['FC umbral (LTHR)',
-          `<b>Tu valor: ${lthr} ppm</b>, vigente desde ${thresholds.lthr_bpm?.valid_from || '-'}. El pulso que podrías sostener ~1 hora. Define tus zonas de intensidad y el HRSS (la carga de tus trails). Sube poco con el entrenamiento; si cambia tu FC máxima o haces un test de 30 min, conviene revisarlo.`],
+          `<b>Tu valor: ${lthrV} ppm</b>, vigente desde ${th.lthr_bpm?.valid_from || '-'}. El pulso que podrías sostener ~1 hora. Define tus zonas de intensidad y el HRSS (la carga de tus trails). Sube poco con el entrenamiento; si cambia tu FC máxima o haces un test de 30 min, conviene revisarlo.`],
       };
       return INFO[k];
     }
