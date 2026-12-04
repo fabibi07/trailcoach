@@ -21,7 +21,7 @@ from trailcoach.db.models import (
     DailyLoad,
     TrainingMetricDaily,
 )
-from trailcoach.training.load import MODEL_VERSION, compute_activity_load
+from trailcoach.training.load import MODEL_VERSION, compute_activity_load, diagnose_activity_load
 from trailcoach.training.pmc import recalculate_pmc
 from trailcoach.training.thresholds import get_thresholds
 
@@ -50,9 +50,10 @@ def _recompute_activity_loads(
     athlete_id: UUID,
     athlete: Athlete,
     from_date: date | None,
-) -> int:
-    """Recompute per-activity loads; return how many activities got no load at all."""
+) -> tuple[int, list[dict[str, Any]]]:
+    """Recompute per-activity loads and explain the ones with no load at all."""
     without_load = 0
+    details: list[dict[str, Any]] = []
     q = db.query(Activity).filter(Activity.athlete_id == athlete_id)
     if from_date:
         q = q.filter(activity_day() >= from_date)
@@ -62,16 +63,35 @@ def _recompute_activity_loads(
         stream_set = (
             db.query(ActivityStreamSet).filter(ActivityStreamSet.activity_id == activity.id).first()
         )
+        stream_path = (
+            settings.processed_root_path / stream_set.storage_path
+            if stream_set is not None
+            else None
+        )
+        loads = {}
+        reasons: list[str]
         if stream_set is None:
-            continue
-        stream_path = settings.processed_root_path / stream_set.storage_path
-        if not stream_path.exists():
-            continue
+            reasons = ["missing_stream"]
+        elif stream_path is None or not stream_path.exists():
+            reasons = ["missing_stream_file"]
+        else:
+            thresholds = get_thresholds(db, athlete_id, activity_day_py(activity))
+            loads = compute_activity_load(activity, stream_path, thresholds, athlete)
+            reasons = diagnose_activity_load(activity, stream_path, thresholds) if not loads else []
 
-        thresholds = get_thresholds(db, athlete_id, activity_day_py(activity))
-        loads = compute_activity_load(activity, stream_path, thresholds, athlete)
         if not loads:
             without_load += 1
+            details.append(
+                {
+                    "activity_id": str(activity.id),
+                    "day": activity_day_py(activity).isoformat(),
+                    "sport": activity.sport,
+                    "reasons": reasons,
+                }
+            )
+
+        if stream_set is None or stream_path is None or not stream_path.exists():
+            continue
 
         db.query(ActivityLoad).filter(
             ActivityLoad.activity_id == activity.id,
@@ -92,7 +112,7 @@ def _recompute_activity_loads(
                 )
             )
         db.flush()
-    return without_load
+    return without_load, details
 
 
 def _recompute_daily_loads(
@@ -235,7 +255,9 @@ def recalculate_athlete(
     if athlete is None:
         raise ValueError(f"Athlete {athlete_id} not found")
 
-    without_load = _recompute_activity_loads(db, athlete_id, athlete, from_date)
+    without_load, without_load_details = _recompute_activity_loads(
+        db, athlete_id, athlete, from_date
+    )
     _recompute_daily_loads(db, athlete_id, from_date)
     recalculate_pmc(db, athlete_id, from_date)
 
@@ -251,5 +273,6 @@ def recalculate_athlete(
         "daily_load_rows": n_daily,
         "training_metric_rows": n_metrics,
         "activities_without_load": without_load,
+        "activities_without_load_details": without_load_details,
         "missing_threshold_kinds": _missing_threshold_kinds(db, athlete_id),
     }

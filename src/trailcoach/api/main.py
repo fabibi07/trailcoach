@@ -27,9 +27,9 @@ from trailcoach.db.models import (
 )
 from trailcoach.db.session import SessionLocal, get_db
 from trailcoach.training.engine import activity_day
-from trailcoach.training.insights import build_insights, sort_insights
+from trailcoach.training.insights import build_insights, sort_insights, stale_threshold_insight
 from trailcoach.training.recovery import recovery_insights, wellness_series
-from trailcoach.training.thresholds import get_thresholds
+from trailcoach.training.thresholds import get_thresholds, stale_thresholds
 
 
 @asynccontextmanager
@@ -398,7 +398,12 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
         last_activity=last_activity,
     )
     rec = recovery_insights(wellness_series(db, athlete.id, 31, today), today)
-    insights = sort_insights([*(asdict(i) for i in rec), *insights])
+    stale_insights = []
+    for stale in stale_thresholds(db, athlete.id, today):
+        insight = stale_threshold_insight(stale)
+        if insight is not None:
+            stale_insights.append(asdict(insight))
+    insights = sort_insights([*(asdict(i) for i in rec), *insights, *stale_insights])
 
     return {
         "as_of": today.isoformat(),

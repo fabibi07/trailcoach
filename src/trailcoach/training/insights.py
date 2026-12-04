@@ -166,6 +166,27 @@ def threshold_pace_insight(
     )
 
 
+def stale_threshold_insight(item: dict[str, object]) -> Insight | None:
+    kind = str(item.get("kind") or "")
+    labels = {
+        "ftp_pace_mps": "Tu ritmo umbral",
+        "lthr_bpm": "Tu FC umbral",
+    }
+    if kind not in labels:
+        return None
+    age_value = item.get("age_weeks") or 0
+    age = float(age_value) if isinstance(age_value, int | float | str) else 0.0
+    source = str(item.get("source") or "desconocida")
+    valid_from = str(item.get("valid_from") or "")
+    return Insight(
+        "stale_threshold",
+        "warn",
+        "Umbral desactualizado",
+        f"{labels[kind]} lleva {age:.0f} semanas sin renovarse (desde {valid_from}, "
+        f"fuente {source}). Haz un test continuo de 20-30 min o actualiza el valor manualmente.",
+    )
+
+
 def inactivity_insight(last_activity: date | None, today: date) -> Insight | None:
     if last_activity is None:
         return None

@@ -564,6 +564,9 @@ def test_recalculate_reports_activities_without_load(db, athlete, account, fit_d
     result = recalculate_athlete(db, athlete.id)
     assert result["activities_without_load"] == 1
     assert result["missing_threshold_kinds"] == list(LOAD_THRESHOLD_KINDS)
+    detail = result["activities_without_load_details"][0]
+    assert detail["sport"] == "running"
+    assert "missing_lthr_bpm" in detail["reasons"]
 
     since = date(2000, 1, 1)
     set_threshold(db, athlete.id, "lthr_bpm", 165, "bpm", since)

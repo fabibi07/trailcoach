@@ -653,6 +653,21 @@
       TRIMP: 'impulso de entrenamiento por pulso (escala propia, más alto = más duro)',
       TSS_power: 'carga por potencia del reloj: 100 = 1 h a tu potencia umbral'
     };
+    const LOAD_REASON_ES = {
+      missing_stream: 'sin stream de datos',
+      missing_stream_file: 'archivo de stream no encontrado',
+      unreadable_stream: 'stream ilegible',
+      invalid_duration: 'duración inválida',
+      no_supported_load_input: 'sin pulso, velocidad ni potencia utilizables',
+      missing_ftp_pace_mps: 'falta ritmo umbral para la fecha',
+      missing_ftp_power_w: 'falta potencia umbral para la fecha',
+      missing_lthr_bpm: 'falta FC umbral (LTHR) para la fecha',
+      missing_hr_max_bpm: 'falta FC máxima para la fecha',
+      missing_resting_hr_bpm: 'falta FC en reposo para la fecha',
+      invalid_hr_thresholds: 'umbrales de pulso inconsistentes',
+      missing_hr: 'sin pulso',
+      load_calculation_inconclusive: 'causa no determinada'
+    };
     function chMean(detail, ch) { const c = (detail.streams?.channels || []).find(x => x.channel === ch); return c ? c.mean : null; }
     function loadLabel(v) { return v < 50 ? 'suave' : v < 100 ? 'moderada' : v < 200 ? 'dura' : 'muy dura'; }
     function teLabel(v) { return v < 1 ? 'sin efecto' : v < 2 ? 'leve' : v < 3 ? 'mantiene' : v < 4 ? 'mejora' : v < 5 ? 'mejora mucho' : 'sobrecarga'; }
@@ -687,6 +702,9 @@
         dec < 5 ? 'Bajo 5 %: buena base aeróbica, el pulso se mantuvo estable.' :
         dec < 10 ? 'Entre 5 y 10 %: algo de fatiga, calor o deshidratación al final.' :
         'Sobre 10 %: el pulso subió mucho para el mismo ritmo (fatiga, calor, poca base o sesión con cambios de intensidad/desnivel).';
+      const missingLoadHtml = (m.missing_reasons || []).length
+        ? `<tr><td class="muted">Sin carga calculada</td><td></td><td class="muted">${(m.missing_reasons || []).map(r => LOAD_REASON_ES[r] || r).join(' · ')}</td></tr>`
+        : '<tr><td class="muted">Sin carga calculada</td></tr>';
       return `
         <div class="muted" style="margin-bottom:.5rem">${sportEs(detail.sport)} · ${fmtDate(detail.start_time_utc)} · Datos: ${QUALITY_ES[detail.data_quality] || detail.data_quality}</div>
         <div class="cards" style="margin-bottom:.5rem">
@@ -707,7 +725,7 @@
         ${dv.aerobic_training_effect != null ? '<p class="help"><b>Efecto aeróbico/anaeróbico</b> (del reloj, 0-5): cuánto mejoró tu base (aeróbico) y tu velocidad/potencia (anaeróbico). 2-3 mantiene, 3-4 mejora, 4-5 mejora mucho, 5 = sobrecarga. <b>RPE</b> y <b>cómo te sentiste</b> son lo que anotaste en el reloj al terminar.</p>' : ''}
         <p class="help"><b>Ritmo medio</b>: tiempo en movimiento / distancia; en trail depende mucho del desnivel. <b>Cadencia</b>: pasos por minuto, en carrera suele estar entre 160 y 180. <b>Carga</b>: cuánto estrés generó la sesión (&lt;50 suave, 50-100 moderada, 100-200 dura, &gt;200 muy dura).</p>
         <h3 style="margin:1rem 0 .3rem">Cargas calculadas</h3>
-        <table><tbody>${(m.loads || []).map(l => `<tr><td>${l.method}${l.primary ? ' <b>(principal)</b>' : ''}</td><td>${fmt(l.value, 0)}</td><td class="muted">${LOAD_HELP[l.method] || ''}</td></tr>`).join('') || '<tr><td class="muted">Sin carga calculada</td></tr>'}</tbody></table>
+        <table><tbody>${(m.loads || []).map(l => `<tr><td>${l.method}${l.primary ? ' <b>(principal)</b>' : ''}</td><td>${fmt(l.value, 0)}</td><td class="muted">${LOAD_HELP[l.method] || ''}</td></tr>`).join('') || missingLoadHtml}</tbody></table>
         <p class="help">La <b>principal</b> es la que suma a tu fitness y fatiga: rTSS en ruta y pista; HRSS en trail y otros deportes.</p>
         <h3 style="margin:1rem 0 .3rem">Intensidad de la sesión</h3>
         ${zonesHtml}${dzHtml}

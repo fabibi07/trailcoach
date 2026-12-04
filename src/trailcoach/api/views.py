@@ -27,6 +27,7 @@ from trailcoach.db.session import get_db
 from trailcoach.training.best_efforts import DISTANCES_M, best_time_for_distance, vdot
 from trailcoach.training.engine import activity_day_py
 from trailcoach.training.intensity import decoupling_pct, weekly_distribution, zone_seconds
+from trailcoach.training.load import diagnose_activity_load
 from trailcoach.training.race_plan import build_plan
 from trailcoach.training.recovery import recovery_insights, wellness_series
 from trailcoach.training.threshold_estimation import best_mean, guard_speed
@@ -117,6 +118,7 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
             "decoupling_pct": None,
             "device_hr_zones": [],
             "device": {},
+            "missing_reasons": [],
         }
         for sm in db.query(ActivitySourceMetric).filter(
             ActivitySourceMetric.activity_id == activity_id,
@@ -155,6 +157,13 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
                 out["zones_lthr"] = {k: round(v / 60, 1) for k, v in z.items()}
             if "speed_mps" in st and a.sport == "running":
                 out["decoupling_pct"] = decoupling_pct(st["t_s"], st["speed_mps"], st["hr_bpm"])
+        if not loads:
+            if ss is None:
+                out["missing_reasons"] = ["missing_stream"]
+            else:
+                stream_path = settings.processed_root_path / ss.storage_path
+                thresholds = get_thresholds(db, a.athlete_id, activity_day_py(a))
+                out["missing_reasons"] = diagnose_activity_load(a, stream_path, thresholds)
         return out
 
 

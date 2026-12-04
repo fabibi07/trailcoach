@@ -27,6 +27,9 @@ class Settings(BaseSettings):
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
+    # Semanas sin renovación antes de avisar que un umbral puede estar obsoleto
+    stale_threshold_weeks: int = Field(default=6, alias="STALE_THRESHOLD_WEEKS")
+
     encryption_key: bytes | None = Field(default=None, alias="ENCRYPTION_KEY")
 
     # API key personal de Garmin Connect; nunca se guarda en la base de datos

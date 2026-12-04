@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from trailcoach.core.config import settings
 from trailcoach.db.models import (
     Activity,
+    ActivityInterval,
     ActivitySourceMetric,
     ActivityStreamSet,
     AthleteThreshold,
@@ -27,13 +28,45 @@ from trailcoach.training.threshold_estimation import (
     ActivityEvidence,
     Candidate,
     EstimationResult,
-    best_gap_20min,
+    best_gap_20min_detail,
     best_power_20min,
+    detect_lap_test,
     estimate,
     hr_summary,
 )
 
 AUTO_SOURCES = ("derived", "device")
+STALE_THRESHOLD_KINDS = ("ftp_pace_mps", "lthr_bpm")
+
+
+def stale_thresholds(
+    db: Session,
+    athlete_id: UUID,
+    as_of: date | None = None,
+    max_age_weeks: int | None = None,
+) -> list[dict[str, object]]:
+    """Umbrales activos cuya fecha de inicio supera la antigüedad configurada."""
+    day = as_of or date.today()
+    max_age = max_age_weeks if max_age_weeks is not None else settings.stale_threshold_weeks
+    rows = []
+    for kind in STALE_THRESHOLD_KINDS:
+        threshold = get_thresholds(db, athlete_id, day).get(kind)
+        if threshold is None:
+            continue
+        age_days = (day - threshold.valid_from).days
+        if age_days <= max_age * 7:
+            continue
+        rows.append(
+            {
+                "kind": kind,
+                "valid_from": threshold.valid_from.isoformat(),
+                "age_weeks": round(age_days / 7, 1),
+                "source": threshold.source,
+                "value": float(threshold.value),
+                "unit": threshold.unit,
+            }
+        )
+    return rows
 
 
 def get_thresholds(
@@ -196,6 +229,17 @@ def collect_threshold_inputs(
     ):
         streams.setdefault(ss.activity_id, ss.storage_path)
 
+    laps: dict[UUID, list[tuple[float, float]]] = {}
+    lap_rows = (
+        db.query(ActivityInterval.activity_id, ActivityInterval.start_s, ActivityInterval.end_s)
+        .join(Activity, Activity.id == ActivityInterval.activity_id)
+        .filter(Activity.athlete_id == athlete_id, ActivityInterval.kind == "device_lap")
+        .all()
+    )
+    for activity_id, start_s, end_s in lap_rows:
+        if start_s is not None and end_s is not None:
+            laps.setdefault(activity_id, []).append((float(start_s), float(end_s)))
+
     evidence: list[ActivityEvidence] = []
     for activity in activities:
         ev = ActivityEvidence(
@@ -214,7 +258,18 @@ def collect_threshold_inputs(
                 ev.max_hr_30s, ev.best_hr_20min = hr_summary(t[ok], hr[ok])
             speed = _arr(df, "speed_mps")
             if ev.is_outdoor_run:
-                ev.best_gap_20min = best_gap_20min(t, speed, _arr(df, "gap_mps"))
+                detail = best_gap_20min_detail(t, speed, _arr(df, "gap_mps"), hr)
+                if detail is not None:
+                    ev.best_gap_20min = detail.mean
+                    detail_evidence = detail.as_evidence()
+                    lap_kind = detect_lap_test(
+                        detail.start_s,
+                        detail.end_s,
+                        laps.get(activity.id, []),
+                    )
+                    if lap_kind is not None:
+                        detail_evidence["test_detection"] = lap_kind
+                    ev.best_gap_20min_evidence = detail_evidence
                 ev.best_power_20min = best_power_20min(t, _arr(df, "power_w"))
             if ev.is_road_run and np.isfinite(hr).any():
                 ok = np.isfinite(hr)
@@ -233,7 +288,12 @@ def collect_threshold_inputs(
     return evidence, resting
 
 
-def estimate_and_apply(db: Session, athlete_id: UUID, apply: bool = False) -> ThresholdApplySummary:
+def estimate_and_apply(
+    db: Session,
+    athlete_id: UUID,
+    apply: bool = False,
+    stale_weeks: int | None = None,
+) -> ThresholdApplySummary:
     """Estima umbrales y, con `apply`, guarda candidatos y umbrales efectivos.
 
     Es idempotente: reemplaza solo lo generado automáticamente (`AUTO_SOURCES`).
@@ -260,6 +320,32 @@ def estimate_and_apply(db: Session, athlete_id: UUID, apply: bool = False) -> Th
             continue
         by_kind.setdefault(c.kind, []).append(c)
     summary.written = [c for kind in sorted(by_kind) for c in by_kind[kind]]
+
+    stale_limit = stale_weeks if stale_weeks is not None else settings.stale_threshold_weeks
+    today = date.today()
+    for kind in STALE_THRESHOLD_KINDS:
+        active_manual = [
+            row
+            for row in manual_rows
+            if row.kind == kind
+            and row.valid_from <= today
+            and (row.valid_to is None or row.valid_to >= today)
+        ]
+        if active_manual:
+            row = max(active_manual, key=lambda r: r.valid_from)
+            valid_from, source = row.valid_from, row.source
+        else:
+            automatic = [c for c in summary.written if c.kind == kind and c.valid_from <= today]
+            if not automatic:
+                continue
+            candidate = max(automatic, key=lambda c: c.valid_from)
+            valid_from, source = candidate.valid_from, candidate.source
+        age_days = (today - valid_from).days
+        if age_days > stale_limit * 7:
+            result.warnings.append(
+                f"{kind} tiene {age_days / 7:.1f} semanas sin renovarse "
+                f"(desde {valid_from}, fuente {source})"
+            )
     if not apply:
         return summary
 

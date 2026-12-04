@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from statistics import median
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -39,6 +39,16 @@ ACCEL_MAX_MPS2 = 3.0
 POWER_MAX_VALID = 1500.0
 FTP_FROM_20MIN = 0.95
 MIN_20MIN_ACTIVITIES = 3
+TEST_MIN_LTHR_RATIO = 0.90
+STRONG_TEST_MIN_LTHR_RATIO = 0.95
+MIN_MOVING_SPEED_MPS = 1.0
+MIN_MOVING_FRACTION = 0.95
+EFFORT_REFERENCE_QUANTILE = 0.90
+EFFORT_CONTINUITY_RATIO = 0.75
+MAX_EFFORT_BREAK_S = 30.0
+MIN_EFFORT_FRACTION = 0.85
+TEST_LAP_TOLERANCE_RATIO = 0.08
+TEST_LAP_MIN_OVERLAP = 0.80
 
 RUN_SPORTS = {"running", "trail_running"}
 INDOOR_SUB_SPORTS = {"treadmill", "indoor_running", "virtual_activity"}
@@ -65,7 +75,11 @@ PREFERENCE = {
     "lthr_bpm": ["device", "derived"],
     "resting_hr_bpm": ["derived", "device"],
     "ftp_power_w": ["power_20min_x0.95_90d", "device"],
-    "ftp_pace_mps": ["lthr_segments_90d", "gap_20min_x0.95_90d"],
+    "ftp_pace_mps": [
+        "lthr_segments_90d",
+        "gap_20min_continuous_x0.95_90d",
+        "gap_20min_x0.95_90d",
+    ],
 }
 # D7: cambio mínimo para versionar (absoluto en ppm, relativo en el resto).
 MIN_CHANGE_ABS = {"hr_max_bpm": 2.0, "lthr_bpm": 2.0, "resting_hr_bpm": 2.0}
@@ -83,6 +97,7 @@ class ActivityEvidence:
     best_hr_20min: float | None = None
     best_gap_20min: float | None = None
     best_power_20min: float | None = None
+    best_gap_20min_evidence: dict[str, Any] = field(default_factory=dict)
     device: dict[str, float] = field(default_factory=dict)
     t_s: np.ndarray | None = None
     hr_bpm: np.ndarray | None = None
@@ -99,6 +114,36 @@ class ActivityEvidence:
     @property
     def is_road_run(self) -> bool:
         return self.sport == "running" and (self.sub_sport or "") not in NON_ROAD_SUB_SPORTS
+
+
+@dataclass(frozen=True)
+class EffortWindow:
+    """Ventana continua de esfuerzo usada como evidencia de un posible test."""
+
+    mean: float
+    start_s: float
+    end_s: float
+    continuous_s: float
+    moving_fraction: float
+    effort_fraction: float
+    test_detection: str
+    mean_hr_bpm: float | None = None
+    mean_hr_final_bpm: float | None = None
+
+    def as_evidence(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "start_s": round(self.start_s, 3),
+            "end_s": round(self.end_s, 3),
+            "continuous_effort_s": round(self.continuous_s, 1),
+            "moving_fraction": round(self.moving_fraction, 3),
+            "effort_fraction": round(self.effort_fraction, 3),
+            "test_detection": self.test_detection,
+        }
+        if self.mean_hr_bpm is not None:
+            out["mean_hr_bpm"] = round(self.mean_hr_bpm, 1)
+        if self.mean_hr_final_bpm is not None:
+            out["mean_hr_final_bpm"] = round(self.mean_hr_final_bpm, 1)
+        return out
 
 
 @dataclass
@@ -171,10 +216,169 @@ def guard_speed(t_s: np.ndarray, speed: np.ndarray) -> np.ndarray:
     return ok
 
 
+def _bridge_short_breaks(t_s: np.ndarray, mask: np.ndarray, max_break_s: float) -> np.ndarray:
+    bridged = mask.copy()
+    i = 0
+    while i < len(mask):
+        if mask[i]:
+            i += 1
+            continue
+        start = i
+        while i < len(mask) and not mask[i]:
+            i += 1
+        end = i
+        if start > 0 and end < len(mask):
+            duration = float(t_s[end - 1] - t_s[start]) if end > start else 0.0
+            if duration <= max_break_s:
+                bridged[start:end] = True
+    return cast(np.ndarray, bridged)
+
+
+def _mask_segments(t_s: np.ndarray, mask: np.ndarray) -> list[tuple[int, int]]:
+    segments: list[tuple[int, int]] = []
+    start: int | None = None
+    for i in range(len(t_s) + 1):
+        inside = i < len(t_s) and mask[i] and (start is None or t_s[i] - t_s[i - 1] <= MAX_GAP_S)
+        if inside and start is None:
+            start = i
+        elif not inside and start is not None:
+            segments.append((start, i - 1))
+            start = i if i < len(t_s) and mask[i] else None
+    return segments
+
+
+def _time_weighted_mean(times: np.ndarray, values: np.ndarray) -> float | None:
+    finite = np.isfinite(values)
+    if not finite.any():
+        return None
+    total = 0.0
+    weight = 0.0
+    for i in range(len(times) - 1):
+        if not finite[i]:
+            continue
+        dt = float(times[i + 1] - times[i])
+        if dt <= 0:
+            continue
+        dt = min(dt, MAX_GAP_S)
+        total += float(values[i]) * dt
+        weight += dt
+    if weight > 0:
+        return total / weight
+    return float(np.mean(values[finite]))
+
+
+def continuous_test_kind(continuous_s: float) -> str:
+    if continuous_s >= 1800:
+        return "continuous_30min"
+    return "continuous_20min"
+
+
+def best_effort_window(
+    t_s: np.ndarray,
+    moving_values: np.ndarray,
+    effort_values: np.ndarray,
+    window_s: float,
+    hr_bpm: np.ndarray | None = None,
+) -> EffortWindow | None:
+    """Mejor ventana continua, descartando pausas y recuperaciones de intervalos."""
+    if len(t_s) < 2 or not (len(t_s) == len(moving_values) == len(effort_values)):
+        return None
+    reference = float(np.quantile(effort_values, EFFORT_REFERENCE_QUANTILE))
+    if not np.isfinite(reference) or reference <= 0:
+        return None
+    effort_floor = max(MIN_MOVING_SPEED_MPS, EFFORT_CONTINUITY_RATIO * reference)
+    raw_effort = np.isfinite(effort_values) & (effort_values >= effort_floor)
+    effort_mask = _bridge_short_breaks(t_s, raw_effort, MAX_EFFORT_BREAK_S)
+    moving_mask = np.isfinite(moving_values) & (moving_values >= MIN_MOVING_SPEED_MPS)
+
+    best: EffortWindow | None = None
+    for seg_start, seg_end in _mask_segments(t_s, effort_mask):
+        continuous_s = float(t_s[seg_end] - t_s[seg_start])
+        if continuous_s < window_s:
+            continue
+        tt = t_s[seg_start : seg_end + 1]
+        values = effort_values[seg_start : seg_end + 1]
+        moving = moving_mask[seg_start : seg_end + 1].astype(float)
+        effort = raw_effort[seg_start : seg_end + 1].astype(float)
+        hr_segment = hr_bpm[seg_start : seg_end + 1] if hr_bpm is not None else None
+
+        dt = np.diff(tt)
+        weights = np.minimum(dt, MAX_GAP_S)
+        area = np.concatenate([[0.0], np.cumsum(values[:-1] * weights)])
+        covered = np.concatenate([[0.0], np.cumsum(weights)])
+        moving_area = np.concatenate([[0.0], np.cumsum(moving[:-1] * weights)])
+        effort_area = np.concatenate([[0.0], np.cumsum(effort[:-1] * weights)])
+        ends = np.searchsorted(tt, tt + window_s, side="left")
+        for i, j in enumerate(ends):
+            if j >= len(tt):
+                break
+            span = covered[j] - covered[i]
+            if span <= 0:
+                continue
+            mean = float((area[j] - area[i]) / span)
+            moving_fraction = float((moving_area[j] - moving_area[i]) / span)
+            effort_fraction = float((effort_area[j] - effort_area[i]) / span)
+            if moving_fraction < MIN_MOVING_FRACTION or effort_fraction < MIN_EFFORT_FRACTION:
+                continue
+            if best is not None and mean <= best.mean:
+                continue
+            mean_hr = None
+            mean_hr_final = None
+            if hr_segment is not None:
+                hr_times = tt[i : j + 1]
+                hr_values = hr_segment[i : j + 1]
+                mean_hr = _time_weighted_mean(hr_times, hr_values)
+                final_start = float(hr_times[-1] - window_s / 2)
+                final_mask = hr_times >= final_start
+                mean_hr_final = _time_weighted_mean(hr_times[final_mask], hr_values[final_mask])
+            best = EffortWindow(
+                mean=mean,
+                start_s=float(tt[i]),
+                end_s=float(tt[j]),
+                continuous_s=continuous_s,
+                moving_fraction=moving_fraction,
+                effort_fraction=effort_fraction,
+                test_detection=continuous_test_kind(continuous_s),
+                mean_hr_bpm=mean_hr,
+                mean_hr_final_bpm=mean_hr_final,
+            )
+    return best
+
+
+def best_gap_20min_detail(
+    t_s: np.ndarray,
+    speed: np.ndarray,
+    gap: np.ndarray,
+    hr_bpm: np.ndarray | None = None,
+) -> EffortWindow | None:
+    """Mejor ventana de 20 min de GAP con evidencia de continuidad e intensidad."""
+    ok = guard_speed(t_s, speed) & np.isfinite(gap)
+    hr_values = hr_bpm[ok] if hr_bpm is not None and len(hr_bpm) == len(t_s) else None
+    return best_effort_window(t_s[ok], speed[ok], gap[ok], LTHR_WINDOW_S, hr_values)
+
+
 def best_gap_20min(t_s: np.ndarray, speed: np.ndarray, gap: np.ndarray) -> float | None:
     """Mejor media de 20 min del ritmo ajustado por pendiente, con guarda E2."""
-    ok = guard_speed(t_s, speed) & np.isfinite(gap)
-    return best_mean(t_s[ok], gap[ok], LTHR_WINDOW_S)
+    detail = best_gap_20min_detail(t_s, speed, gap)
+    return detail.mean if detail is not None else None
+
+
+def detect_lap_test(
+    window_start_s: float, window_end_s: float, laps: Iterable[tuple[float, float]]
+) -> str | None:
+    """Confirma si una ventana coincide con una vuelta de test de 20 o 30 min."""
+    window_s = window_end_s - window_start_s
+    if window_s <= 0:
+        return None
+    for lap_start, lap_end in laps:
+        lap_s = lap_end - lap_start
+        overlap = min(window_end_s, lap_end) - max(window_start_s, lap_start)
+        if overlap < TEST_LAP_MIN_OVERLAP * window_s:
+            continue
+        for target_s, label in ((1200.0, "device_lap_20min"), (1800.0, "device_lap_30min")):
+            if abs(lap_s - target_s) <= target_s * TEST_LAP_TOLERANCE_RATIO:
+                return label
+    return None
 
 
 def best_power_20min(t_s: np.ndarray, power: np.ndarray) -> float | None:
@@ -194,7 +398,11 @@ def threshold_pace_segments(
     t_s: np.ndarray, hr: np.ndarray, speed: np.ndarray, lthr: float
 ) -> list[float]:
     """Velocidad media de tramos continuos ≥ 8 min con FC en LTHR ± 3 (D5)."""
-    ok = guard_hr(t_s, hr) & np.isfinite(speed) & (np.abs(hr - lthr) <= PACE_HR_TOLERANCE)
+    ok = (
+        guard_hr(t_s, hr)
+        & guard_speed(t_s, speed)
+        & (np.abs(hr - lthr) <= PACE_HR_TOLERANCE)
+    )
     speeds: list[float] = []
     start: int | None = None
     for i in range(len(t_s) + 1):
@@ -205,7 +413,13 @@ def threshold_pace_segments(
             end = i - 1
             if t_s[end] - t_s[start] >= PACE_MIN_SEGMENT_S:
                 dt = np.diff(t_s[start : end + 1])
-                speeds.append(float(np.sum(speed[start:end] * dt) / np.sum(dt)))
+                total = float(np.sum(dt))
+                mean_speed = float(np.sum(speed[start:end] * dt) / total)
+                effort_time = float(
+                    np.sum(dt[speed[start:end] >= EFFORT_CONTINUITY_RATIO * mean_speed])
+                )
+                if total > 0 and effort_time / total >= MIN_EFFORT_FRACTION:
+                    speeds.append(mean_speed)
             start = i if i < len(t_s) and ok[i] else None
     return speeds
 
@@ -316,13 +530,19 @@ def estimate(
                 )
             )
 
-        outdoor = _window(acts, end, PACE_LOOKBACK_DAYS)
-        cands += _best20_candidates(month, outdoor)
-
         lthr_pick = _pick([c for c in cands if c.kind == "lthr_bpm"], "lthr_bpm")
         if lthr_pick is not None:
             monthly_lthr[month] = lthr_pick.value
         lthr = monthly_lthr.get(month) or _last(monthly_lthr)
+
+        outdoor = _window(acts, end, PACE_LOOKBACK_DAYS)
+        cands += _best20_candidates(
+            month,
+            outdoor,
+            reference_lthr=lthr,
+            require_test_validation=True,
+        )
+
         device = next((c for c in cands if c.kind == "lthr_bpm" and c.source == "device"), None)
         derived = next((c for c in cands if c.kind == "lthr_bpm" and c.source == "derived"), None)
         if device and derived and abs(device.value - derived.value) > LTHR_WARN_DIFF_BPM:
@@ -339,17 +559,103 @@ def estimate(
     return result
 
 
-def _best20_candidates(month: date, acts: list[ActivityEvidence]) -> list[Candidate]:
+def is_strong_test_evidence(
+    detail: dict[str, Any], reference_lthr: float | None
+) -> bool:
+    """Indica si una ventana es evidencia directa suficiente de un test."""
+    if reference_lthr is None:
+        return False
+    mean_hr = detail.get("mean_hr_final_bpm") or detail.get("mean_hr_bpm")
+    detection = str(detail.get("test_detection") or "")
+    hr_strong = mean_hr is not None and float(mean_hr) >= (
+        STRONG_TEST_MIN_LTHR_RATIO * reference_lthr
+    )
+    return detection.startswith("device_lap_") or (
+        detection.startswith("continuous_") and hr_strong
+    )
+
+
+def _best20_candidates(
+    month: date,
+    acts: list[ActivityEvidence],
+    reference_lthr: float | None = None,
+    require_test_validation: bool = False,
+) -> list[Candidate]:
     """E1 y E4: mejores 20 min (GAP y potencia) × 0,95 en carreras al aire libre."""
     out = []
     for kind, attr, unit, method, conf in (
-        ("ftp_pace_mps", "best_gap_20min", "m/s", "gap_20min_x0.95_90d", 0.5),
+        (
+            "ftp_pace_mps",
+            "best_gap_20min",
+            "m/s",
+            "gap_20min_continuous_x0.95_90d",
+            0.5,
+        ),
         ("ftp_power_w", "best_power_20min", "W", "power_20min_x0.95_90d", 0.6),
     ):
-        vals = [(getattr(e, attr), e.day) for e in acts if e.is_outdoor_run and getattr(e, attr)]
-        if len(vals) < MIN_20MIN_ACTIVITIES:
+        entries: list[ActivityEvidence] = []
+        for e in acts:
+            value = getattr(e, attr)
+            eligible = e.is_road_run if kind == "ftp_pace_mps" else e.is_outdoor_run
+            if not eligible or not value:
+                continue
+            detail = e.best_gap_20min_evidence if kind == "ftp_pace_mps" else {}
+            if kind == "ftp_pace_mps" and require_test_validation:
+                mean_hr = detail.get("mean_hr_final_bpm")
+                if mean_hr is None:
+                    mean_hr = detail.get("mean_hr_bpm")
+                if (
+                    reference_lthr is None
+                    or mean_hr is None
+                    or mean_hr < TEST_MIN_LTHR_RATIO * reference_lthr
+                ):
+                    continue
+            entries.append(e)
+        if not entries:
             continue
-        best, day = max(vals)
+
+        strong_tests = 0
+        if kind == "ftp_pace_mps" and require_test_validation:
+            strong_tests = sum(
+                1
+                for e in entries
+                if is_strong_test_evidence(e.best_gap_20min_evidence, reference_lthr)
+            )
+        best_ev = max(entries, key=lambda e: getattr(e, attr) or 0)
+        best_is_strong = (
+            kind == "ftp_pace_mps"
+            and require_test_validation
+            and is_strong_test_evidence(best_ev.best_gap_20min_evidence, reference_lthr)
+        )
+        min_required = 1 if best_is_strong else MIN_20MIN_ACTIVITIES
+        if len(entries) < min_required:
+            continue
+        best = float(getattr(best_ev, attr))
+        evidence: dict[str, Any] = {
+            "n_activities": len(entries),
+            "strong_test_activities": strong_tests,
+            "min_required_activities": min_required,
+            "best_20min": round(best, 4),
+            "best_day": best_ev.day.isoformat(),
+        }
+        confidence = conf
+        if kind == "ftp_pace_mps":
+            evidence.update(best_ev.best_gap_20min_evidence)
+            evidence["hr_validated"] = bool(require_test_validation and reference_lthr is not None)
+            mean_hr = evidence.get("mean_hr_final_bpm") or evidence.get("mean_hr_bpm")
+            if reference_lthr is not None:
+                evidence["reference_lthr_bpm"] = round(reference_lthr, 1)
+                evidence["min_lthr_ratio"] = TEST_MIN_LTHR_RATIO
+                if mean_hr is not None:
+                    evidence["hr_lthr_ratio"] = round(float(mean_hr) / reference_lthr, 3)
+            confidence = {
+                "device_lap_30min": 0.85,
+                "device_lap_20min": 0.8,
+                "continuous_30min": 0.65,
+                "continuous_20min": 0.55,
+            }.get(str(evidence.get("test_detection") or ""), 0.45)
+            if evidence["hr_validated"]:
+                confidence = min(0.9, confidence + 0.05)
         out.append(
             Candidate(
                 kind,
@@ -358,12 +664,8 @@ def _best20_candidates(month: date, acts: list[ActivityEvidence]) -> list[Candid
                 unit,
                 method,
                 "derived",
-                conf,
-                {
-                    "n_activities": len(vals),
-                    "best_20min": round(best, 4),
-                    "best_day": day.isoformat(),
-                },
+                confidence,
+                evidence,
             )
         )
     return out

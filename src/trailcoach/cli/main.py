@@ -21,6 +21,26 @@ from trailcoach.sources.registry import SourceProviderRegistry
 from trailcoach.training.engine import recalculate_athlete
 from trailcoach.training.thresholds import estimate_and_apply, set_threshold
 
+LOAD_REASON_ES = {
+    "missing_stream": "sin stream de datos",
+    "missing_stream_file": "archivo de stream no encontrado",
+    "unreadable_stream": "stream ilegible",
+    "invalid_duration": "duración inválida",
+    "no_supported_load_input": "sin pulso, velocidad ni potencia utilizables",
+    "missing_ftp_pace_mps": "falta ritmo umbral para la fecha",
+    "missing_ftp_power_w": "falta potencia umbral para la fecha",
+    "missing_lthr_bpm": "falta FC umbral (LTHR) para la fecha",
+    "missing_hr_max_bpm": "falta FC máxima para la fecha",
+    "missing_resting_hr_bpm": "falta FC en reposo para la fecha",
+    "invalid_hr_thresholds": "umbrales de pulso inconsistentes",
+    "missing_hr": "sin pulso",
+    "load_calculation_inconclusive": "causa no determinada",
+}
+
+
+def load_reason_label(code: str) -> str:
+    return LOAD_REASON_ES.get(code, code)
+
 
 @click.group()
 def cli():
@@ -252,11 +272,17 @@ def reprocess_raw(athlete_id: str, source: str):
 @cli.command("estimate-thresholds")
 @click.option("--athlete-id", required=True, help="UUID del atleta.")
 @click.option("--apply", "apply_", is_flag=True, help="Guarda candidatos y umbrales efectivos.")
-def estimate_thresholds_cmd(athlete_id: str, apply_: bool):
+@click.option(
+    "--stale-weeks",
+    type=int,
+    default=None,
+    help="Semanas sin renovación antes de avisar (por defecto STALE_THRESHOLD_WEEKS o 6).",
+)
+def estimate_thresholds_cmd(athlete_id: str, apply_: bool, stale_weeks: int | None):
     """Estima umbrales (FC máx, LTHR, FC reposo, FTP, ritmo umbral) desde tus datos."""
     db = SessionLocal()
     try:
-        summary = estimate_and_apply(db, UUID(athlete_id), apply=apply_)
+        summary = estimate_and_apply(db, UUID(athlete_id), apply=apply_, stale_weeks=stale_weeks)
         if apply_:
             db.commit()
         click.echo(f"candidatos={len(summary.result.candidates)} efectivos={len(summary.written)}")
@@ -373,13 +399,26 @@ def recalculate(athlete_id: str, from_date: datetime | None):
         )
         click.echo(f"Recalculated: {result}")
         if result["activities_without_load"]:
-            missing = ", ".join(result["missing_threshold_kinds"]) or "-"
+            missing = ", ".join(result["missing_threshold_kinds"])
+            scope = (
+                f"umbrales actuales faltantes: {missing}"
+                if missing
+                else "motivos por actividad abajo"
+            )
             click.echo(
-                f"AVISO: {result['activities_without_load']} actividades sin carga; "
-                f"umbrales faltantes: {missing}. Usa `trailcoach estimate-thresholds --apply` "
-                f"o `set-threshold --source manual`.",
+                f"AVISO: {result['activities_without_load']} actividades sin carga; {scope}. "
+                "Usa `trailcoach estimate-thresholds --apply` o `set-threshold --source manual`.",
                 err=True,
             )
+            details = result.get("activities_without_load_details", [])
+            for item in details[:10]:
+                reasons = ", ".join(load_reason_label(r) for r in item["reasons"])
+                click.echo(
+                    f"  {item['day']} {item['sport']} {item['activity_id'][:8]}: {reasons}",
+                    err=True,
+                )
+            if len(details) > 10:
+                click.echo(f"  … y {len(details) - 10} más", err=True)
     except Exception:
         db.rollback()
         raise
@@ -403,7 +442,7 @@ def sync_daily(ctx: click.Context, athlete_id: str):
         to_date=None,
         no_wellness=False,
     )
-    ctx.invoke(estimate_thresholds_cmd, athlete_id=athlete_id, apply_=True)
+    ctx.invoke(estimate_thresholds_cmd, athlete_id=athlete_id, apply_=True, stale_weeks=None)
     ctx.invoke(recalculate, athlete_id=athlete_id, from_date=None)
 
 

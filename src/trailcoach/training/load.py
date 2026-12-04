@@ -217,6 +217,54 @@ def _compute_hrss_trimp(
     return hrss_meta, trimp_meta
 
 
+def _has_channel_data(df: pl.DataFrame, channel: str) -> bool:
+    return channel in df.columns and len(df[channel].drop_nulls()) > 0
+
+
+def diagnose_activity_load(
+    activity: Activity,
+    stream_path: Path,
+    thresholds: dict[str, AthleteThreshold],
+) -> list[str]:
+    """Explica por qué una actividad no produjo ningún método de carga."""
+    if not stream_path.exists():
+        return ["missing_stream_file"]
+    try:
+        df = pl.read_parquet(stream_path)
+    except Exception:
+        return ["unreadable_stream"]
+    if _activity_duration_s(activity) <= 0:
+        return ["invalid_duration"]
+
+    speed_data = _has_channel_data(df, "speed_mps")
+    power_data = _has_channel_data(df, "power_w")
+    hr_data = activity.avg_hr is not None or _has_channel_data(df, "hr_bpm")
+    if not speed_data and not power_data and not hr_data:
+        return ["no_supported_load_input"]
+
+    reasons: list[str] = []
+    if speed_data and _threshold_value(thresholds, "ftp_pace_mps") is None:
+        reasons.append("missing_ftp_pace_mps")
+    if power_data and _threshold_value(thresholds, "ftp_power_w") is None:
+        reasons.append("missing_ftp_power_w")
+    if hr_data:
+        missing_hr_thresholds = [
+            kind
+            for kind in ("lthr_bpm", "hr_max_bpm", "resting_hr_bpm")
+            if _threshold_value(thresholds, kind) is None
+        ]
+        reasons.extend(f"missing_{kind}" for kind in missing_hr_thresholds)
+        if not missing_hr_thresholds:
+            hr_max = _threshold_value(thresholds, "hr_max_bpm")
+            hr_rest = _threshold_value(thresholds, "resting_hr_bpm")
+            if hr_max is not None and hr_rest is not None and hr_max <= hr_rest:
+                reasons.append("invalid_hr_thresholds")
+    elif not speed_data and not power_data:
+        reasons.append("missing_hr")
+
+    return reasons or ["load_calculation_inconclusive"]
+
+
 @dataclass
 class LoadResult:
     method: str

@@ -41,10 +41,10 @@ def test_best20_requiere_tres_carreras_al_aire_libre():
     d = date(2026, 1, 10)
     acts = [_ev(d, 3.4, 400), _ev(d, 3.2, 380), _ev(d, 5.0, 500, sub_sport="treadmill")]
     assert _best20_candidates(date(2026, 1, 1), acts) == []
-    acts.append(_ev(d - timedelta(days=3), 3.0, 360, sport="trail_running"))
+    acts.append(_ev(d - timedelta(days=3), 3.0, 360))
     out = {c.kind: c for c in _best20_candidates(date(2026, 1, 1), acts)}
     assert out["ftp_pace_mps"].value == pytest.approx(3.4 * 0.95)
-    assert out["ftp_pace_mps"].method == "gap_20min_x0.95_90d"
+    assert out["ftp_pace_mps"].method == "gap_20min_continuous_x0.95_90d"
     assert out["ftp_power_w"].value == pytest.approx(380.0)
     assert out["ftp_pace_mps"].evidence["n_activities"] == 3
 
