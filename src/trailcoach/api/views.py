@@ -167,6 +167,113 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
         return out
 
 
+@router.get("/v1/load-comparison")
+def load_comparison(weeks: int = 16) -> list[dict[str, Any]]:
+    """Carga semanal nativa del reloj vs carga calculada por TrailCoach.
+
+    Son escalas distintas (EPOC de Garmin vs TSS): no se suman ni se equiparan;
+    la comparación sirve para revisar que ambas tendencias se mueven juntas.
+    """
+    with get_db() as db:
+        athlete = _athlete(db)
+        start = datetime.combine(date.today() - timedelta(weeks=weeks), datetime.min.time())
+        rows = (
+            db.query(Activity, ActivitySourceMetric, ActivityLoad)
+            .join(
+                ActivitySourceMetric,
+                (ActivitySourceMetric.activity_id == Activity.id)
+                & (ActivitySourceMetric.metric == "training_load_native")
+                & (ActivitySourceMetric.source == Activity.primary_source),
+            )
+            .join(
+                ActivityLoad,
+                (ActivityLoad.activity_id == Activity.id) & (ActivityLoad.is_primary.is_(True)),
+            )
+            .filter(
+                Activity.athlete_id == athlete.id,
+                Activity.superseded_by.is_(None),
+                Activity.start_time_utc >= start,
+            )
+            .all()
+        )
+        agg: dict[str, dict[str, float]] = {}
+        for a, sm, load in rows:
+            y, w, _ = a.start_time_utc.isocalendar()
+            key = f"{y}-W{w:02d}"
+            cur = agg.setdefault(key, {"garmin": 0.0, "trailcoach": 0.0, "n": 0})
+            cur["garmin"] += float(sm.value)
+            cur["trailcoach"] += float(load.value)
+            cur["n"] += 1
+        return [
+            {
+                "week": key,
+                "garmin_load": round(v["garmin"], 1),
+                "trailcoach_load": round(v["trailcoach"], 1),
+                "activities": int(v["n"]),
+            }
+            for key, v in sorted(agg.items())
+        ]
+
+
+@router.get("/v1/training-effect")
+def training_effect(weeks: int = 16) -> list[dict[str, Any]]:
+    """Efecto de entrenamiento semanal reportado por el reloj (escala 0-5)."""
+    with get_db() as db:
+        athlete = _athlete(db)
+        start = datetime.combine(date.today() - timedelta(weeks=weeks), datetime.min.time())
+        rows = (
+            db.query(Activity, ActivitySourceMetric)
+            .join(
+                ActivitySourceMetric,
+                (ActivitySourceMetric.activity_id == Activity.id)
+                & (ActivitySourceMetric.metric.in_(TE_METRICS))
+                & (ActivitySourceMetric.source == Activity.primary_source),
+            )
+            .filter(
+                Activity.athlete_id == athlete.id,
+                Activity.superseded_by.is_(None),
+                Activity.start_time_utc >= start,
+            )
+            .all()
+        )
+        per_activity: dict[Any, dict[str, Any]] = {}
+        for a, sm in rows:
+            cur = per_activity.setdefault(
+                a.id, {"start": a.start_time_utc, "aerobic": None, "anaerobic": None}
+            )
+            cur["aerobic" if sm.metric == "aerobic_training_effect" else "anaerobic"] = float(
+                sm.value
+            )
+        agg: dict[str, dict[str, Any]] = {}
+        for item in per_activity.values():
+            y, w, _ = item["start"].isocalendar()
+            key = f"{y}-W{w:02d}"
+            cur = agg.setdefault(key, {"aerobic": [], "anaerobic": []})
+            if item["aerobic"] is not None:
+                cur["aerobic"].append(item["aerobic"])
+            if item["anaerobic"] is not None:
+                cur["anaerobic"].append(item["anaerobic"])
+        out = []
+        for key, v in sorted(agg.items()):
+            out.append(
+                {
+                    "week": key,
+                    "aerobic_avg": round(sum(v["aerobic"]) / len(v["aerobic"]), 2)
+                    if v["aerobic"]
+                    else None,
+                    "aerobic_max": round(max(v["aerobic"]), 1) if v["aerobic"] else None,
+                    "anaerobic_avg": round(sum(v["anaerobic"]) / len(v["anaerobic"]), 2)
+                    if v["anaerobic"]
+                    else None,
+                    "sessions": len(v["aerobic"]),
+                }
+            )
+        return out
+
+
+TE_METRICS = ("aerobic_training_effect", "anaerobic_training_effect")
+
+
 @router.get("/v1/weekly-intensity")
 def weekly_intensity(weeks: int = 16) -> list[dict[str, Any]]:
     with get_db() as db:

@@ -17,7 +17,13 @@ from trailcoach.db.models import WellnessDaily, WellnessSourceMetric
 from trailcoach.sources.priority import resolve_source_for_metric
 from trailcoach.training.insights import Insight
 
-EXTRA_METRICS = ("hrv_baseline_low_ms", "hrv_baseline_high_ms", "stress_avg")
+EXTRA_METRICS = (
+    "hrv_baseline_low_ms",
+    "hrv_baseline_high_ms",
+    "stress_avg",
+    "sleep_avg_respiration_brpm",
+    "respiration_avg_brpm",
+)
 RHR_DELTA_ALERT = 5.0
 SLEEP_MIN_H = 6.0
 SLEEP_SCORE_LOW = 60
@@ -70,6 +76,8 @@ def wellness_series(db: Session, athlete_id: UUID, days: int, today: date) -> li
                 "body_battery_max": r.body_battery_max,
                 "body_battery_min": r.body_battery_min,
                 "stress_avg": e.get("stress_avg"),
+                "respiration_sleep_brpm": e.get("sleep_avg_respiration_brpm"),
+                "respiration_day_brpm": e.get("respiration_avg_brpm"),
             }
         )
     return out

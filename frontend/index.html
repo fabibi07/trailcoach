@@ -123,6 +123,16 @@
         <p class="help">Horas por semana en 3 zonas según tu FC umbral (LTHR). <b>Suave</b> (&lt;90 % LTHR): conversacional. <b>Medio</b> (90-100 %): "tempo", cansa sin dar tanto estímulo. <b>Fuerte</b> (&gt;LTHR): series. Referencia habitual: ~80 % suave y ~20 % medio+fuerte. Es una guía, no una regla.</p>
         <div id="intensity" class="chart"></div>
       </div>
+      <div class="panel">
+        <h2>Carga Garmin vs TrailCoach</h2>
+        <p class="help">Dos formas de medir lo mismo: <b>Garmin</b> usa EPOC del reloj y <b>TrailCoach</b> usa TSS calculado con tus umbrales. <b>No son la misma escala ni se pueden sumar entre sí</b> — cada una tiene su eje. Lo útil es que ambas líneas suban y bajen juntas: si se separan mucho, conviene revisar umbrales o calidad de datos.</p>
+        <div id="load-comparison" class="chart"></div>
+      </div>
+      <div class="panel">
+        <h2>Efecto de entrenamiento semanal</h2>
+        <p class="help">Promedio semanal del efecto que reporta tu reloj (escala 0-5). <b>Aeróbico</b>: 1-2 mantienes, 2-3 mejoras base, 3-4 mejoras fuerte, sobre 4 es muy exigente para repetir seguido. <b>Anaeróbico</b>: estímulo de series/intensidad. Si el aeróbico semanal vive bajo 2 por semanas, la mayoría de tus sesiones son muy suaves o muy cortas para progresar.</p>
+        <div id="training-effect" class="chart"></div>
+      </div>
     </div>
   </div>
 
@@ -155,6 +165,11 @@
         <h2>Body Battery y estrés</h2>
         <p class="help"><b>Body Battery</b>: energía estimada por el reloj (0-100). El máximo del día muestra cuánto recargaste al dormir; si no pasa de ~60, descansaste poco. <b>Estrés</b>: promedio diario (más bajo = mejor).</p>
         <div id="bb-chart" class="chart"></div>
+      </div>
+      <div class="panel">
+        <h2>Respiración nocturna</h2>
+        <p class="help">Respiraciones por minuto durante el sueño. En adultos lo habitual dormido es ~12-20; lo importante es <b>tu</b> línea base. Una subida sostenida de 2-3 resp/min sobre tu normal puede anticipar enfermedad o mucha fatiga.</p>
+        <div id="resp-chart" class="chart"></div>
       </div>
     </div>
   </div>
@@ -472,6 +487,41 @@
       }, true);
     }
 
+    async function renderLoadComparison() {
+      const data = await fetch('/v1/load-comparison?weeks=16').then(r => r.json());
+      chartOf('load-comparison').setOption({
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['Garmin (EPOC)', 'TrailCoach (TSS)'], textStyle: { color: '#cbd5e1' }, top: 0 },
+        grid: { left: 50, right: 55, top: 35, bottom: 30 },
+        xAxis: { type: 'category', data: data.map(d => d.week), ...axisStyle, splitLine: { show: false } },
+        yAxis: [
+          { type: 'value', name: 'Garmin', ...axisStyle },
+          { type: 'value', name: 'TSS', position: 'right', ...axisStyle, splitLine: { show: false } }
+        ],
+        series: [
+          { name: 'Garmin (EPOC)', type: 'line', data: data.map(d => d.garmin_load), lineStyle: { color: '#94a3b8', width: 2 }, itemStyle: { color: '#94a3b8' }, showSymbol: false },
+          { name: 'TrailCoach (TSS)', type: 'line', yAxisIndex: 1, data: data.map(d => d.trailcoach_load), lineStyle: { color: '#3b82f6', width: 2 }, itemStyle: { color: '#3b82f6' }, showSymbol: false }
+        ]
+      }, true);
+    }
+
+    async function renderTrainingEffect() {
+      const data = await fetch('/v1/training-effect?weeks=16').then(r => r.json());
+      chartOf('training-effect').setOption({
+        tooltip: { trigger: 'axis', formatter: p => { const d = data[p[0].dataIndex]; return `${d.week} · ${d.sessions} sesiones<br>` + p.map(s => `${s.marker} ${s.seriesName}: ${fmt(s.value, 1)}`).join('<br>'); } },
+        legend: { data: ['Aeróbico prom.', 'Anaeróbico prom.', 'Aeróbico máx'], textStyle: { color: '#cbd5e1' }, top: 0 },
+        grid: { left: 45, right: 20, top: 35, bottom: 30 },
+        xAxis: { type: 'category', data: data.map(d => d.week), ...axisStyle, splitLine: { show: false } },
+        yAxis: { type: 'value', name: 'TE (0-5)', max: 5, ...axisStyle },
+        series: [
+          { name: 'Aeróbico prom.', type: 'bar', data: data.map(d => d.aerobic_avg), itemStyle: { color: '#3b82f6' },
+            markLine: { silent: true, symbol: 'none', lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { color: '#94a3b8' }, data: [{ yAxis: 3, label: { formatter: 'mejora fuerte' } }] } },
+          { name: 'Anaeróbico prom.', type: 'bar', data: data.map(d => d.anaerobic_avg), itemStyle: { color: '#f97316' } },
+          { name: 'Aeróbico máx', type: 'line', data: data.map(d => d.aerobic_max), lineStyle: { color: '#22c55e', type: 'dotted', width: 1.5 }, itemStyle: { color: '#22c55e' }, showSymbol: false }
+        ]
+      }, true);
+    }
+
     async function renderIntensity() {
       const data = await fetch('/v1/weekly-intensity?weeks=16').then(r => r.json());
       const zones = [['low', 'Suave', '#22c55e'], ['mid', 'Medio', '#f59e0b'], ['high', 'Fuerte', '#ef4444']];
@@ -500,6 +550,8 @@
         card('FC en reposo', `${fmtInt(last.resting_hr)} ppm`, fmtDate(last.date)),
         card('Sueño', `${fmt(last.sleep_h, 1)} h`, `puntaje ${last.sleep_score ?? '-'}`),
         card('Body Battery máx', fmtInt(last.body_battery_max), `mín ${fmtInt(last.body_battery_min)}`),
+        card('Estrés diario', fmtInt(last.stress_avg), last.stress_avg == null ? 'sin dato' : last.stress_avg <= 25 ? 'bajo, bien' : last.stress_avg <= 50 ? 'moderado' : 'alto'),
+        card('Respiración nocturna', last.respiration_sleep_brpm == null ? '-' : `${fmt(last.respiration_sleep_brpm, 1)} resp/min`, fmtDate(last.date)),
       ].join('') : '';
       const x = series.map(d => d.date);
       const base = { tooltip: { trigger: 'axis' }, grid: { left: 45, right: 45, top: 30, bottom: 30 }, xAxis: { type: 'category', data: x, ...axisStyle, splitLine: { show: false } } };
@@ -520,6 +572,12 @@
         series: [{ name: 'Body Battery máx', type: 'line', data: series.map(d => d.body_battery_max), showSymbol: false, lineStyle: { color: '#22c55e' }, itemStyle: { color: '#22c55e' } },
           { name: 'Body Battery mín', type: 'line', data: series.map(d => d.body_battery_min), showSymbol: false, lineStyle: { color: '#ef4444' }, itemStyle: { color: '#ef4444' } },
           { name: 'Estrés', type: 'line', data: series.map(d => d.stress_avg), showSymbol: false, lineStyle: { color: '#94a3b8', type: 'dashed' }, itemStyle: { color: '#94a3b8' } }] }, true);
+      chartOf('resp-chart').setOption({ ...base, legend: { textStyle: { color: '#cbd5e1' }, top: 0 },
+        yAxis: { type: 'value', scale: true, name: 'resp/min', ...axisStyle },
+        series: [
+          { name: 'Nocturna', type: 'line', data: series.map(d => d.respiration_sleep_brpm), showSymbol: false, connectNulls: true, lineStyle: { color: '#06b6d4', width: 2 }, itemStyle: { color: '#06b6d4' } },
+          { name: 'Diurna prom.', type: 'line', data: series.map(d => d.respiration_day_brpm), showSymbol: false, connectNulls: true, lineStyle: { color: '#94a3b8', type: 'dashed' }, itemStyle: { color: '#94a3b8' } }
+        ] }, true);
     }
 
     const phaseNames = { build: 'Construcción', peak: 'Bloque específico', taper: 'Taper (bajar carga)', race_week: 'Semana de carrera', done: 'Terminada' };
@@ -843,6 +901,8 @@
     loadActivities();
     loadDedupeReviews();
     renderIntensity();
+    renderLoadComparison();
+    renderTrainingEffect();
     loadRecovery();
     loadRace();
     loadBest();
