@@ -21,7 +21,12 @@ from sqlalchemy.orm import Session
 
 from trailcoach.db.models import (
     Activity,
+    ActivityInterval,
     ActivityLink,
+    ActivitySourceMetric,
+    ActivityStreamChannel,
+    ActivityStreamSet,
+    ActivityZoneTime,
     AthleteSourceAccount,
     DedupeReview,
     Device,
@@ -31,6 +36,11 @@ from trailcoach.db.models import (
     WellnessSourceMetric,
 )
 from trailcoach.dedup.engine import DedupeAction, DedupeEngine
+from trailcoach.ingest.quality import (
+    StreamQualityAssessment,
+    assess_stream_rows,
+    merge_quality_flags,
+)
 from trailcoach.ingest.raw_store import RawStore
 from trailcoach.ingest.streams import write_stream_parquet
 from trailcoach.provenance import DataLineage
@@ -182,6 +192,25 @@ class IngestionOrchestrator:
             return list(result.activities)
         return [None] * len(result.source_activities)
 
+    def _timezone_flags(self, account: AthleteSourceAccount, activity: Activity) -> list[str]:
+        """Marca información de huso horario sin degradar la actividad.
+
+        Un cambio de offset puede ser un viaje real o un cambio de horario de
+        verano; por eso es una flag informativa, no una anomalía automática.
+        """
+        if activity.tz is None:
+            return ["timezone_missing"]
+        previous = (
+            self.db.query(Activity)
+            .filter(Activity.athlete_id == account.athlete_id)
+            .filter(Activity.start_time_utc < activity.start_time_utc)
+            .order_by(Activity.start_time_utc.desc())
+            .first()
+        )
+        if previous is not None and previous.tz and previous.tz != activity.tz:
+            return ["timezone_changed"]
+        return []
+
     def _ingest_activity(
         self,
         account: AthleteSourceAccount,
@@ -196,8 +225,30 @@ class IngestionOrchestrator:
         if sa.id is None:
             sa.id = uuid.uuid4()
 
+        stream_quality = None
+        if payload is not None and payload.stream_rows:
+            stream_quality = assess_stream_rows(
+                payload.stream_rows, sport=activity.sport if activity else None
+            )
+            payload.stream_rows = stream_quality.rows
+            sa.quality_flags = merge_quality_flags(sa.quality_flags, stream_quality.flags)
+            sa.data_quality = stream_quality.data_quality
+        if activity is not None:
+            activity.athlete_id = account.athlete_id
+            if stream_quality is not None:
+                activity.quality_flags = merge_quality_flags(
+                    activity.quality_flags, stream_quality.flags
+                )
+                activity.data_quality = stream_quality.data_quality
+            timezone_flags = self._timezone_flags(account, activity)
+            activity.quality_flags = merge_quality_flags(activity.quality_flags, timezone_flags)
+            sa.quality_flags = merge_quality_flags(sa.quality_flags, timezone_flags)
+
         action = self.dedupe.evaluate(self.db, sa)
         if action.decision == "REIMPORT":
+            self._reimport_activity(
+                account, provider, sa, activity, payload, action, stream_quality
+            )
             summary.reimported += 1
             return
         self.db.add(sa)
@@ -264,11 +315,172 @@ class IngestionOrchestrator:
                     source=sa.source,
                     sha256=(sa.provenance or {}).get("raw_sha256"),
                     version=str((sa.provenance or {}).get("parser_version", "")),
+                    gap_summary=stream_quality.gap_summary if stream_quality else None,
                 )
             for interval in payload.intervals:
                 interval.activity_id = canonical_id
                 self.db.add(interval)
             add_payload_metrics(self.db, payload, sa, canonical_id)
+        self.db.flush()
+
+    def _reimport_activity(
+        self,
+        account: AthleteSourceAccount,
+        provider: SourceProvider,
+        new_sa: SourceActivity,
+        activity: Activity | None,
+        payload: ActivityPayload | None,
+        action: DedupeAction,
+        stream_quality: StreamQualityAssessment | None,
+    ) -> None:
+        """Actualiza lo derivado cuando una fuente reedita una actividad ya vista.
+
+        El RAW antiguo permanece inmutable y content-addressable; el nuevo RAW
+        se guarda como otro contenido y la procedencia conserva ambos SHA-256.
+        Solo se reemplazan filas normalizadas/derivadas asociadas a esta fuente.
+        """
+        if action.existing_source_activity_id is None:
+            raise ValueError("REIMPORT without existing source activity")
+        existing = self.db.get(SourceActivity, action.existing_source_activity_id)
+        if existing is None:
+            raise ValueError("existing source activity not found for REIMPORT")
+
+        old_provenance = dict(existing.provenance or {})
+        new_provenance = dict(new_sa.provenance or {})
+        old_sha = old_provenance.get("raw_sha256")
+        new_sha = new_provenance.get("raw_sha256")
+        old_parser = old_provenance.get("parser_version")
+        new_parser = new_provenance.get("parser_version")
+
+        device = self._upsert_device(account, payload.device if payload else None)
+        if device is not None:
+            existing.device_id = device.id
+        raw_file_id = self._store_raw(account, provider, new_sa, payload)
+        content_changed = bool(
+            (new_sha and old_sha != new_sha)
+            or (raw_file_id is not None and raw_file_id != existing.fit_raw_file_id)
+        )
+        parser_changed = bool(new_parser and old_parser != new_parser)
+        if not content_changed and not parser_changed:
+            existing.status = "normalized"
+            existing.provenance = {
+                **old_provenance,
+                "last_seen_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self.db.flush()
+            return
+
+        for field_name in (
+            "start_time_utc",
+            "distance_m",
+            "duration_elapsed_s",
+            "duration_moving_s",
+            "ascent_m",
+            "sport_raw",
+            "device_name",
+            "external_id_raw",
+        ):
+            setattr(existing, field_name, getattr(new_sa, field_name))
+        existing.data_quality = new_sa.data_quality
+        existing.quality_flags = list(new_sa.quality_flags or [])
+        existing.status = "normalized"
+        if raw_file_id is not None:
+            existing.fit_raw_file_id = raw_file_id
+            existing.summary_raw_file_id = raw_file_id
+        existing.provenance = {
+            **old_provenance,
+            **new_provenance,
+            "reimported_at": datetime.now(timezone.utc).isoformat(),
+            "previous_raw_sha256": old_sha,
+            "reimport_reason": "content_changed" if content_changed else "parser_changed",
+        }
+
+        canonical = (
+            self.db.get(Activity, existing.canonical_activity_id)
+            if existing.canonical_activity_id
+            else None
+        )
+        if canonical is None:
+            raise ValueError("REIMPORT source activity has no canonical activity")
+        is_primary = canonical.primary_source == existing.source
+
+        # Las métricas/zonas sí tienen `source_activity_id`; se reemplazan solo
+        # las de esta fuente. Las vueltas no lo tienen en el esquema actual,
+        # así que se regeneran únicamente cuando esta fuente es la primaria.
+        self.db.query(ActivitySourceMetric).filter_by(source_activity_id=existing.id).delete(
+            synchronize_session=False
+        )
+        self.db.query(ActivityZoneTime).filter_by(source_activity_id=existing.id).delete(
+            synchronize_session=False
+        )
+        stream_sets = (
+            self.db.query(ActivityStreamSet).filter_by(source_activity_id=existing.id).all()
+        )
+        for stream_set in stream_sets:
+            self.db.query(ActivityStreamChannel).filter_by(stream_set_id=stream_set.id).delete(
+                synchronize_session=False
+            )
+            self.db.delete(stream_set)
+        if is_primary:
+            self.db.query(ActivityInterval).filter_by(activity_id=canonical.id).delete(
+                synchronize_session=False
+            )
+        self.db.flush()
+
+        if is_primary and activity is not None:
+            for field_name in (
+                "start_time_utc",
+                "start_time_local",
+                "tz",
+                "sport",
+                "sub_sport",
+                "duration_elapsed_s",
+                "duration_moving_s",
+                "distance_m",
+                "ascent_m",
+                "descent_m",
+                "avg_hr",
+                "max_hr",
+                "avg_cadence",
+                "avg_power",
+            ):
+                setattr(canonical, field_name, getattr(activity, field_name))
+            canonical.data_quality = activity.data_quality
+            canonical.quality_flags = list(activity.quality_flags or [])
+            canonical.provenance = {
+                **(canonical.provenance or {}),
+                **(activity.provenance or {}),
+                "last_reimport": {
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "source": existing.source,
+                    "source_activity_id": existing.source_activity_id,
+                    "previous_raw_sha256": old_sha,
+                    "raw_sha256": new_sha,
+                    "reason": "content_changed" if content_changed else "parser_changed",
+                },
+            }
+        else:
+            canonical.quality_flags = merge_quality_flags(
+                canonical.quality_flags, ["edited_source_reimported"]
+            )
+
+        if payload is not None:
+            if payload.stream_rows:
+                write_stream_parquet(
+                    self.db,
+                    activity_id=canonical.id,
+                    source_activity_id=existing.id,
+                    rows=payload.stream_rows,
+                    source=existing.source,
+                    sha256=str(new_sha or ""),
+                    version=str(new_parser or ""),
+                    gap_summary=stream_quality.gap_summary if stream_quality else None,
+                )
+            if is_primary:
+                for interval in payload.intervals:
+                    interval.activity_id = canonical.id
+                    self.db.add(interval)
+            add_payload_metrics(self.db, payload, existing, canonical.id)
         self.db.flush()
 
     def _link(

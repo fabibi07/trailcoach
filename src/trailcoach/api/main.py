@@ -22,6 +22,7 @@ from trailcoach.db.models import (
     Athlete,
     AthleteThreshold,
     DailyLoad,
+    DedupeReview,
     SourceActivity,
     TrainingMetricDaily,
 )
@@ -104,6 +105,41 @@ def list_activities(from_date: date | None = None, to_date: date | None = None, 
     ]
 
 
+@app.get("/v1/dedupe/reviews")
+def list_dedupe_reviews(status: str = "pending", limit: int = 50):
+    """Lista revisiones de deduplicación sin exponer contenido RAW."""
+    db = next(_get_db())
+    rows = (
+        db.query(DedupeReview, SourceActivity)
+        .join(SourceActivity, SourceActivity.id == DedupeReview.source_activity_id)
+        .filter(DedupeReview.status == status)
+        .order_by(SourceActivity.start_time_utc.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": str(review.id),
+            "status": review.status,
+            "reason": review.reason,
+            "final_score": review.final_score,
+            "candidates": review.candidates,
+            "source_activity": {
+                "id": str(sa.id),
+                "source": sa.source,
+                "source_activity_id": sa.source_activity_id,
+                "start_time_utc": sa.start_time_utc.isoformat() if sa.start_time_utc else None,
+                "distance_km": round(float(sa.distance_m) / 1000, 3) if sa.distance_m else None,
+                "duration_min": (
+                    round(float(sa.duration_elapsed_s) / 60, 2) if sa.duration_elapsed_s else None
+                ),
+                "device": sa.device_name,
+            },
+        }
+        for review, sa in rows
+    ]
+
+
 @app.get("/v1/activities/{activity_id}")
 def get_activity(activity_id: UUID):
     db = next(_get_db())
@@ -144,7 +180,13 @@ def get_activity(activity_id: UUID):
         "data_quality": a.data_quality,
         "quality_flags": a.quality_flags,
         "sources": [
-            {"source": s.source, "source_id": s.source_activity_id, "device": s.device_name}
+            {
+                "source": s.source,
+                "source_id": s.source_activity_id,
+                "device": s.device_name,
+                "data_quality": s.data_quality,
+                "quality_flags": s.quality_flags,
+            }
             for s in sources
         ],
         "intervals": [
@@ -162,6 +204,7 @@ def get_activity(activity_id: UUID):
         "streams": {
             "path": stream_set.storage_path if stream_set else None,
             "sample_count": stream_set.sample_count if stream_set else None,
+            "gap_summary": stream_set.gap_summary if stream_set else None,
             "channels": [
                 {"channel": c.channel, "unit": c.unit, "min": c.min, "max": c.max, "mean": c.mean}
                 for c in channels

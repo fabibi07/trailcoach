@@ -216,6 +216,8 @@
       <div class="panel" style="max-height:85vh; overflow:auto;">
         <h2>Actividades</h2>
         <div id="activities"></div>
+        <h3 style="margin-top:1rem">Duplicados por revisar</h3>
+        <div id="dedupe-reviews" class="muted">Cargando…</div>
       </div>
       <div>
         <div class="panel">
@@ -625,6 +627,23 @@
       if (data[0]) selectActivity(data[0].id, container.firstElementChild);
     }
 
+    async function loadDedupeReviews() {
+      const box = document.getElementById('dedupe-reviews');
+      try {
+        const rows = await fetch('/v1/dedupe/reviews?status=pending&limit=10').then(r => r.json());
+        if (!rows.length) {
+          box.innerHTML = 'No hay duplicados pendientes.';
+          return;
+        }
+        box.innerHTML = rows.map(r => {
+          const sa = r.source_activity || {};
+          return `<div style="margin:.35rem 0"><strong>${fmtDate(sa.start_time_utc)}</strong> · ${sa.source || '-'} · score ${fmt(r.final_score, 2)}<br><span class="muted">${r.reason || ''}</span></div>`;
+        }).join('');
+      } catch (e) {
+        box.innerHTML = 'No se pudieron cargar las revisiones.';
+      }
+    }
+
     async function selectActivity(id, el) {
       document.querySelectorAll('.activity').forEach(e => e.classList.remove('active'));
       if (el) el.classList.add('active');
@@ -647,6 +666,18 @@
       cycling:'Ciclismo', training:'Fuerza / gimnasio', strength_training:'Fuerza', swimming:'Natación', generic:'Otro' };
     function sportEs(s) { return SPORT_ES[s] || (s || '-').replace(/_/g, ' '); }
     const QUALITY_ES = { authoritative:'Completa (FIT del reloj)', summary_only:'Solo resumen', degraded:'Parcial' };
+    const QUALITY_FLAG_ES = {
+      hr_spikes: 'picos sospechosos de pulso',
+      gps_jumps: 'saltos de GPS o velocidad',
+      possible_cadence_lock: 'posible cadence lock',
+      long_pause: 'pausa larga',
+      frequent_pauses: 'pausas frecuentes',
+      timezone_missing: 'sin huso horario del reloj',
+      timezone_changed: 'cambio de huso horario',
+      timezone_mismatch: 'hora local distinta entre Garmin y FIT',
+      dedupe_review_pending: 'duplicado pendiente de revisión',
+      edited_source_reimported: 'fuente editada reimportada'
+    };
     const LOAD_HELP = {
       rTSS: 'carga por ritmo (ruta/pista): 100 = 1 h a tu ritmo umbral',
       HRSS: 'carga por pulso: 100 = 1 h a tu FC umbral (LTHR)',
@@ -705,8 +736,16 @@
       const missingLoadHtml = (m.missing_reasons || []).length
         ? `<tr><td class="muted">Sin carga calculada</td><td></td><td class="muted">${(m.missing_reasons || []).map(r => LOAD_REASON_ES[r] || r).join(' · ')}</td></tr>`
         : '<tr><td class="muted">Sin carga calculada</td></tr>';
+      const qflags = detail.quality_flags || [];
+      const gaps = detail.streams?.gap_summary;
+      const qbits = [];
+      if (gaps?.time_gaps?.longest_s) qbits.push(`pausa máx. ${fmtDur(gaps.time_gaps.longest_s)}`);
+      if (gaps?.heart_rate?.out_of_range_corrected) qbits.push(`${gaps.heart_rate.out_of_range_corrected} pulsos imposibles corregidos`);
+      if (gaps?.gps_speed?.impossible_corrected) qbits.push(`${gaps.gps_speed.impossible_corrected} velocidades imposibles corregidas`);
+      const qualityHtml = qflags.length ? `<div class="help"><b>Calidad del dato:</b> ${qflags.map(f => QUALITY_FLAG_ES[f] || f).join(' · ')}${qbits.length ? `<br><span class="muted">${qbits.join(' · ')}</span>` : ''}</div>` : '';
       return `
         <div class="muted" style="margin-bottom:.5rem">${sportEs(detail.sport)} · ${fmtDate(detail.start_time_utc)} · Datos: ${QUALITY_ES[detail.data_quality] || detail.data_quality}</div>
+        ${qualityHtml}
         <div class="cards" style="margin-bottom:.5rem">
           ${card(fmt(detail.distance_km, 2), 'Distancia (km)')}
           ${card(fmt(detail.duration_min, 0), 'Tiempo (min)')}
@@ -802,6 +841,7 @@
 
     loadDashboard();
     loadActivities();
+    loadDedupeReviews();
     renderIntensity();
     loadRecovery();
     loadRace();

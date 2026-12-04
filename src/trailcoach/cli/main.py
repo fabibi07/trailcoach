@@ -9,11 +9,11 @@ import click
 
 from trailcoach.core.config import settings
 from trailcoach.db.init_db import main as init_db_main
-from trailcoach.db.models import Athlete, AthleteSourceAccount
+from trailcoach.db.models import Athlete, AthleteSourceAccount, DedupeReview, SourceActivity
 from trailcoach.db.session import SessionLocal
 from trailcoach.ingest.orchestrator import IngestionOrchestrator
 from trailcoach.ingest.raw_store import RawStore
-from trailcoach.ingest.reprocess import reprocess_activity_metrics
+from trailcoach.ingest.reprocess import backfill_stream_quality, reprocess_activity_metrics
 from trailcoach.providers.fit_parser import FitParser
 from trailcoach.sources.garmin_connect import DEFAULT_KEY_ENV, GarminConnectProvider
 from trailcoach.sources.garmin_fit import GarminFitProvider
@@ -444,6 +444,63 @@ def sync_daily(ctx: click.Context, athlete_id: str):
     )
     ctx.invoke(estimate_thresholds_cmd, athlete_id=athlete_id, apply_=True, stale_weeks=None)
     ctx.invoke(recalculate, athlete_id=athlete_id, from_date=None)
+
+
+@cli.command("backfill-quality")
+@click.option("--athlete-id", required=True, help="UUID del atleta.")
+def backfill_quality(athlete_id: str):
+    """Revalida streams normalizados existentes sin tocar archivos RAW."""
+    db = SessionLocal()
+    try:
+        providers = {
+            source: provider_cls()
+            for source in SourceProviderRegistry.list_sources()
+            if (provider_cls := SourceProviderRegistry.get(source)) is not None
+        }
+        summary = backfill_stream_quality(db, UUID(athlete_id), providers=providers)
+        db.commit()
+        click.echo(
+            f"quality backfill: processed={summary.processed} changed={summary.changed} "
+            f"corrected_hr={summary.corrected_hr} corrected_speed={summary.corrected_speed} "
+            f"flagged={summary.flagged_activities} missing_files={summary.missing_files} "
+            f"timezone_marked={summary.timezone_marked}"
+        )
+        for error in summary.errors[:10]:
+            click.echo(f"  error: {error}", err=True)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@cli.command("dedupe-reviews")
+@click.option("--status", default="pending", help="Estado a listar: pending/resolved/etc.")
+@click.option("--limit", default=50, type=int)
+def dedupe_reviews(status: str, limit: int):
+    """Lista actividades que necesitan revisión de duplicados."""
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(DedupeReview, SourceActivity)
+            .join(SourceActivity, SourceActivity.id == DedupeReview.source_activity_id)
+            .filter(DedupeReview.status == status)
+            .order_by(SourceActivity.start_time_utc.desc())
+            .limit(limit)
+            .all()
+        )
+        if not rows:
+            click.echo(f"No hay revisiones con estado {status}.")
+            return
+        for review, sa in rows:
+            day = sa.start_time_utc.date().isoformat() if sa.start_time_utc else "sin-fecha"
+            score = f"{float(review.final_score):.3f}" if review.final_score is not None else "n/a"
+            click.echo(
+                f"{review.id} | {day} | {sa.source}:{sa.source_activity_id} | "
+                f"score={score} | {review.reason}"
+            )
+    finally:
+        db.close()
 
 
 @cli.command()

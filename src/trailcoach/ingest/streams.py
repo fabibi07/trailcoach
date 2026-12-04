@@ -38,6 +38,7 @@ def write_stream_parquet(
     source: str,
     sha256: str | None,
     version: str,
+    gap_summary: dict[str, Any] | None = None,
 ) -> tuple[ActivityStreamSet | None, list[ActivityStreamChannel]]:
     """Persist canonical channel rows as parquet and register the stream set.
 
@@ -123,7 +124,7 @@ def write_stream_parquet(
         channels=[ch.channel for ch in channels],
         parser_version=version,
         sha256=sha256,
-        gap_summary={},
+        gap_summary=gap_summary or {},
     )
     db.add(stream_set)
     db.flush()

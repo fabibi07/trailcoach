@@ -336,6 +336,16 @@ class GarminConnectProvider(SourceProvider):
             sa = self.parser.build_source_activity(
                 doc, account.athlete_id, sa_id, account_id=account.id
             )
+            activity = self.parser.build_activity(doc, account.athlete_id)
+            listed_local = _parse_gmt(item.get("startTimeLocal"))
+            fit_local = doc.start_time_local
+            if (
+                listed_local is not None
+                and fit_local is not None
+                and abs((listed_local - fit_local).total_seconds()) > 60
+            ):
+                sa.quality_flags = [*(sa.quality_flags or []), "timezone_mismatch"]
+                activity.quality_flags = [*(activity.quality_flags or []), "timezone_mismatch"]
             sa.provenance = {
                 **(sa.provenance or {}),
                 "platform": "garmin_connect",
@@ -343,7 +353,7 @@ class GarminConnectProvider(SourceProvider):
                 "fit_natural_id": doc.natural_id(),
             }
             result.source_activities.append(sa)
-            result.activities.append(self.parser.build_activity(doc, account.athlete_id))
+            result.activities.append(activity)
             result.payloads[sa_id] = fit_payload(self.parser, doc, content, sa_id)
             if last_start is None or doc.start_time > last_start:
                 last_start = doc.start_time
