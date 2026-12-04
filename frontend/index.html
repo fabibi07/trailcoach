@@ -133,6 +133,11 @@
         <p class="help">Promedio semanal del efecto que reporta tu reloj (escala 0-5). <b>Aeróbico</b>: 1-2 mantienes, 2-3 mejoras base, 3-4 mejoras fuerte, sobre 4 es muy exigente para repetir seguido. <b>Anaeróbico</b>: estímulo de series/intensidad. Si el aeróbico semanal vive bajo 2 por semanas, la mayoría de tus sesiones son muy suaves o muy cortas para progresar.</p>
         <div id="training-effect" class="chart"></div>
       </div>
+      <div class="panel">
+        <h2>Tus subidas repetidas</h2>
+        <p class="help">Subidas que aparecen en 2+ actividades del último año, detectadas por su perfil (distancia, desnivel y pendiente). <b>Coincidencia estimada sin GPS</b>: sirve para ver si subes más rápido la misma cuesta. Compara el mejor tiempo con la media.</p>
+        <div id="segment-repeats">Cargando...</div>
+      </div>
     </div>
   </div>
 
@@ -538,6 +543,30 @@
       }, true);
     }
 
+    async function renderSegmentRepeats() {
+      const el = document.getElementById('segment-repeats');
+      try {
+        const data = await fetch('/v1/segments/repeats?days=365').then(r => r.json());
+        const segs = data.segments || [];
+        if (!segs.length) {
+          el.innerHTML = '<span class="muted">Aún no se detectan subidas repetidas en el último año. Aparecerán cuando repitas una misma cuesta o cerro en actividades distintas.</span>';
+          return;
+        }
+        el.innerHTML = `<table><thead><tr><th>Subida</th><th>Veces</th><th>Mejor</th><th>Última</th><th>Progresión</th></tr></thead><tbody>${segs.slice(0, 8).map(s => {
+          const entries = [...s.entries].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+          const last = entries[entries.length - 1];
+          const first = entries[0];
+          const diff = first.duration_s ? (last.duration_s - first.duration_s) / first.duration_s : 0;
+          const trend = Math.abs(diff) < 0.02 ? '<span class="muted">estable</span>'
+            : diff < 0 ? `<span style="color:#22c55e">${fmt(Math.abs(diff) * 100, 0)} % más rápido</span>`
+            : `<span style="color:#f59e0b">${fmt(diff * 100, 0)} % más lento</span>`;
+          return `<tr><td>${fmtInt(s.gain_m)} m D+ · ${fmt(s.distance_m / 1000, 1)} km · ${fmt(s.mean_grade_pct, 0)} %</td><td>${s.times_repeated}</td><td>${fmtDur(s.best_time_s)}</td><td>${fmtDur(last.duration_s)} <span class="muted">${last.date || ''}</span></td><td>${trend}</td></tr>`;
+        }).join('')}</tbody></table><p class="help">Coincidencia por perfil, sin GPS — <b>estimado</b>. Si dos cerros distintos tuvieran el mismo perfil exacto podrían confundirse, aunque es improbable.</p>`;
+      } catch (e) {
+        el.innerHTML = '<span class="muted">No se pudo cargar.</span>';
+      }
+    }
+
     async function renderIntensity() {
       const data = await fetch('/v1/weekly-intensity?weeks=16').then(r => r.json());
       const zones = [['low', 'Suave', '#22c55e'], ['mid', 'Medio', '#f59e0b'], ['high', 'Fuerte', '#ef4444']];
@@ -819,7 +848,9 @@
           ${card(tr.best_vam_mh != null ? fmtInt(tr.best_vam_mh) + ' m/h', 'Mejor VAM 5 min')}
           ${card(tr.eccentric_load_est != null ? fmtInt(tr.eccentric_load_est) : '-', 'Carga excéntrica (estimada)')}
         </div>
-        <p class="help"><b>VAM</b>: mejor ritmo de ascenso sostenido 5 min (metros verticales/hora). <b>Carga excéntrica</b>: metros de bajada por hora — <b>estimación heurística</b> para comparar tus sesiones, no una medida fisiológica. Las bajadas cargan el cuádriceps aunque el pulso baje.</p>` : '';
+        <p class="help"><b>VAM</b>: mejor ritmo de ascenso sostenido 5 min (metros verticales/hora). <b>Carga excéntrica</b>: metros de bajada por hora — <b>estimación heurística</b> para comparar tus sesiones, no una medida fisiológica. Las bajadas cargan el cuádriceps aunque el pulso baje.</p>
+        ${(tr.climbs || []).length ? `<h4 style="margin:.6rem 0 .2rem">Subidas de la sesión</h4><table><thead><tr><th>#</th><th>Dist</th><th>D+</th><th>Pendiente</th><th>Tiempo</th><th>VAM</th><th>Pulso</th></tr></thead><tbody>${tr.climbs.map((c, i) => `<tr><td>${i + 1}</td><td>${fmt(c.distance_m / 1000, 2)} km</td><td>${fmtInt(c.gain_m)} m</td><td>${fmt(c.mean_grade_pct, 0)} %</td><td>${fmtDur(c.duration_s)}</td><td>${fmtInt(c.vam_mh)} m/h</td><td>${c.mean_hr_bpm ? fmtInt(c.mean_hr_bpm) : '-'}</td></tr>`).join('')}</tbody></table>` : ''}
+        ${(tr.climb_repeats || []).map(g => `<p class="help"><b>Subida repetida ×${g.count}:</b> tiempos ${g.reps.map(r => fmtDur(r.duration_s)).join(' / ')} — ${g.reps.length > 1 && g.reps[g.reps.length - 1].duration_s > g.reps[0].duration_s * 1.05 ? 'las últimas salen más lentas: fatiga acumulada.' : 'ritmo estable entre repeticiones.'}</p>`).join('')}` : '';
       const gaps = detail.streams?.gap_summary;
       const qbits = [];
       if (gaps?.time_gaps?.longest_s) qbits.push(`pausa máx. ${fmtDur(gaps.time_gaps.longest_s)}`);
@@ -929,6 +960,7 @@
     renderIntensity();
     renderLoadComparison();
     renderTrainingEffect();
+    renderSegmentRepeats();
     loadRecovery();
     loadRace();
     loadBest();

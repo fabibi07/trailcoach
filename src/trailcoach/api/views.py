@@ -158,6 +158,11 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
             t, alt, dist = st["t_s"], st["altitude_m"], st["distance_m"]
             split = climb_split(t, alt, dist)
             duration_s = float(a.duration_moving_s or a.duration_elapsed_s or 0) or None
+            from trailcoach.training.segments import extract_climbs, find_repeats_in_activity
+
+            hr = st.get("hr_bpm")
+            climbs = extract_climbs(t, alt, dist, hr)
+            repeats = find_repeats_in_activity(climbs)
             out["trail"] = {
                 **split,
                 "best_vam_mh": best_vam(t, alt),
@@ -165,6 +170,11 @@ def activity_metrics(activity_id: UUID) -> dict[str, Any]:
                     float(a.descent_m or 0) or None, duration_s
                 ),
                 "eccentric_is_estimate": True,
+                "climbs": climbs,
+                "climb_repeats": [
+                    {"reps": [climbs[i] for i in group], "count": len(group)}
+                    for group in repeats
+                ],
             }
         if st and "hr_bpm" in st:
             lthr = get_thresholds(db, a.athlete_id, activity_day_py(a)).get("lthr_bpm")
@@ -289,6 +299,40 @@ def training_effect(weeks: int = 16) -> list[dict[str, Any]]:
 
 
 TE_METRICS = ("aerobic_training_effect", "anaerobic_training_effect")
+
+
+@router.get("/v1/segments/repeats")
+def segment_repeats(days: int = 365) -> dict[str, Any]:
+    """Subidas repetidas entre actividades, por firma de perfil (estimado, sin GPS)."""
+    from trailcoach.training.segments import extract_climbs, match_across_activities
+
+    with get_db() as db:
+        athlete = _athlete(db)
+        start = date.today() - timedelta(days=days)
+        climbs_by_activity: dict[str, list[dict[str, Any]]] = {}
+        dates: dict[str, str] = {}
+        for a, ss in _activities_with_streams(db, athlete.id, start, TRAIL_SPORTS):
+            st = _streams(ss, ("t_s", "altitude_m", "distance_m", "hr_bpm"))
+            if st is None or "altitude_m" not in st or "distance_m" not in st:
+                continue
+            climbs = extract_climbs(
+                st["t_s"], st["altitude_m"], st["distance_m"], st.get("hr_bpm")
+            )
+            if climbs:
+                key = str(a.id)
+                climbs_by_activity[key] = climbs
+                dates[key] = activity_day_py(a).isoformat()
+        matches = match_across_activities(climbs_by_activity)
+        for m in matches:
+            for e in m["entries"]:  # type: ignore[attr-defined]
+                e["date"] = dates.get(e["activity_id"])  # type: ignore[attr-defined]
+        matches.sort(key=lambda m: -int(str(m["times_repeated"])))
+        return {
+            "segments": matches,
+            "matching": "perfil_estimado",
+            "note": "Coincidencia heurística por perfil (distancia, desnivel y pendiente); "
+            "los streams no guardan GPS, por lo que se etiqueta como estimado.",
+        }
 
 
 @router.get("/v1/weekly-intensity")
