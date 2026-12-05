@@ -26,6 +26,9 @@ PRICES_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     "gpt-4.1-mini": (0.40, 1.60),
     "gpt-4o-mini": (0.15, 0.60),
     "gemini-2.0-flash": (0.10, 0.40),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-flash-latest": (0.30, 2.50),
+    "gemini-flash-lite-latest": (0.10, 0.40),
 }
 USAGE_LOG = Path("data/coach_usage.jsonl")
 
@@ -141,7 +144,7 @@ def ask(question: str, context: dict[str, Any]) -> dict[str, Any]:
         model = settings.ai_model or "claude-sonnet-4-5"
     elif provider == "gemini":
         secret = settings.gemini_api_key
-        model = settings.ai_model or "gemini-2.0-flash"
+        model = settings.ai_model or "gemini-flash-latest"
     else:
         secret = settings.openai_api_key
         model = settings.ai_model or "gpt-4.1-mini"
