@@ -228,9 +228,10 @@
         <p class="help">Ingresa tu próxima carrera. El plan es orientativo: compara tus últimas 4 semanas con lo que pide la carrera y te dice en qué fase estás.</p>
         <div class="form-row">
           <label>Nombre<input id="race-name" placeholder="Ej: Trail 42K"></label>
+          <label>Tipo<select id="race-kind"><option value="trail">Trail (montaña)</option><option value="running">Running (ruta/asfalto)</option></select></label>
           <label>Fecha<input id="race-date" type="date"></label>
           <label>Distancia (km)<input id="race-km" type="number" step="0.1" style="width:6rem"></label>
-          <label>D+ (m)<input id="race-asc" type="number" style="width:6rem"></label>
+          <label id="race-asc-wrap">D+ (m)<input id="race-asc" type="number" style="width:6rem"></label>
           <label>Tiempo objetivo (h, opcional)<input id="race-time" type="number" step="0.1" style="width:6rem"></label>
           <button class="primary" onclick="saveRace()">Guardar</button>
         </div>
@@ -863,20 +864,24 @@ let pmcDataCache = null;
       document.getElementById('race-km').value = g.distance_km;
       document.getElementById('race-asc').value = g.ascent_m ?? '';
       document.getElementById('race-time').value = g.target_time_h ?? '';
+      document.getElementById('race-kind').value = g.kind || 'trail';
+      updateRaceKindUI();
+      const isTrail = (g.kind || 'trail') === 'trail';
       const tsbOk = p.tsb != null && p.tsb >= 5 && p.tsb <= 25;
       el.innerHTML = `
         <div class="cards">
           <div class="card"><div class="muted">Faltan</div><div class="big">${p.days_left} días</div><div class="muted">${fmt(p.weeks_left, 1)} semanas · ${fmtDate(g.race_date)}</div></div>
+          <div class="card"><div class="muted">Tipo</div><div class="value">${isTrail ? 'Trail' : 'Running'}</div><div class="muted">${isTrail ? (g.ascent_m ? fmtInt(g.ascent_m) + ' m D+' : 'sin altimetría') : 'ruta / asfalto'}</div></div>
           <div class="card"><div class="muted">Fase actual</div><div class="value">${phaseNames[p.phase] || p.phase}</div><div class="muted">taper desde ${fmtDate(p.taper_start)}</div></div>
           <div class="card"><div class="muted">Fitness (CTL)</div><div class="value">${fmt(p.ctl, 0)}</div><div class="muted">forma hoy ${fmt(p.tsb, 0)} · meta el día de carrera +5 a +25</div></div>
-          <div class="card"><div class="muted">Tiempo estimado</div><div class="value">${fmt(p.estimated_time_h, 1)} h</div><div class="muted">${g.target_time_h ? 'tu objetivo' : 'aprox. por km y D+'}</div></div>
+          <div class="card"><div class="muted">Tiempo estimado</div><div class="value">${fmt(p.estimated_time_h, 1)} h</div><div class="muted">${g.target_time_h ? 'tu objetivo' : 'aprox. por km' + (isTrail ? ' y D+' : '')}</div></div>
         </div>
         <div class="insight info" style="margin:.75rem 0"><div class="t">Qué hacer ahora</div><div class="m">${p.advice}</div></div>
         <h3 style="margin:.5rem 0 .3rem">Tu preparación vs. lo que pide la carrera</h3>
         <table><thead><tr><th>Indicador</th><th>Tú (4 sem.)</th><th>Referencia</th></tr></thead><tbody>
         ${p.checks.map(c => `<tr><td class="check ${c.ok ? 'ok' : 'no'}">${c.label}</td><td>${c.current} ${c.unit}</td><td>${c.target} ${c.unit}</td></tr>`).join('')}
         </tbody></table>
-        <p class="help" style="margin-top:.5rem">Referencias: tirada larga ≈ 65 % del tiempo de carrera (máx. 5 h); D+ semanal ≈ D+ de la carrera; km semanales ≈ 1,2 × distancia (máx. 100). ${tsbOk ? '' : ''}</p>
+        <p class="help" style="margin-top:.5rem">Referencias: tirada larga ≈ 65 % del tiempo de carrera (máx. 5 h)${isTrail ? '; D+ semanal ≈ D+ de la carrera' : ''}; km semanales ≈ 1,2 × distancia (máx. 100).</p>
         ${p.predicted_time ? `<h3 style="margin:.8rem 0 .3rem">Predicción de tiempo (estimada)</h3>
         <div class="cards">
           <div class="card"><div class="muted">Optimista</div><div class="value">${fmt(p.predicted_time.low_h, 1)} h</div><div class="muted">tu mejor 25 % de ritmos</div></div>
@@ -885,18 +890,26 @@ let pmcDataCache = null;
         </div>
         <p class="help"><b>Estimación</b> desde tus ${p.predicted_time.samples} actividades largas de los últimos 90 días (${p.predicted_time.method}). No considera clima, terreno técnico ni tu día de forma; úsala como rango, no como promesa.</p>` : '<p class="help" style="margin-top:.5rem">Predicción de tiempo aún no disponible: se necesitan al menos 3 actividades largas (≥1 h) en los últimos 90 días.</p>'}
         ${(p.weekly_targets || []).length ? `<h3 style="margin:.8rem 0 .3rem">Plan semanal orientativo</h3>
-        <table><thead><tr><th>Semana</th><th>Km</th><th>D+ (m)</th><th>Fase</th></tr></thead><tbody>
-        ${p.weekly_targets.map(w => `<tr><td>${fmtDate(w.week_start)}</td><td>${fmt(w.km_target, 0)}</td><td>${fmtInt(w.ascent_target_m)}</td><td>${w.is_race_week ? '<b>carrera</b>' : w.phase}</td></tr>`).join('')}
+        <table><thead><tr><th>Semana</th><th>Km</th>${isTrail ? '<th>D+ (m)</th>' : ''}<th>Fase</th></tr></thead><tbody>
+        ${p.weekly_targets.map(w => `<tr><td>${fmtDate(w.week_start)}</td><td>${fmt(w.km_target, 0)}</td>${isTrail ? `<td>${fmtInt(w.ascent_target_m)}</td>` : ''}<td>${w.is_race_week ? '<b>carrera</b>' : w.phase}</td></tr>`).join('')}
         </tbody></table>
         <p class="help">Progresión máx. 10 % semanal hasta el taper; en taper se recorta 30-50 %. Es una guía de volumen, no una prescripción: si el cuerpo pide menos, manda el cuerpo.</p>` : ''}
         ${(p.taper_checklist || []).length ? `<h3 style="margin:.8rem 0 .3rem">Checklist de taper</h3>
         <table><tbody>${p.taper_checklist.map(t => `<tr><td style="white-space:nowrap">${fmtDate(t.date)}</td><td>${t.label}</td></tr>`).join('')}</tbody></table>` : ''}`;
     }
+    function updateRaceKindUI() {
+      const isTrail = document.getElementById('race-kind').value === 'trail';
+      const wrap = document.getElementById('race-asc-wrap');
+      wrap.firstChild.textContent = isTrail ? 'D+ (m)' : 'D+ (m, opcional)';
+      wrap.style.opacity = isTrail ? '1' : '0.65';
+    }
+    document.getElementById('race-kind').addEventListener('change', updateRaceKindUI);
     async function loadRace() { renderRace((await fetch('/v1/race-goal').then(r => r.json())).race); }
     async function saveRace() {
       const num = id => { const v = document.getElementById(id).value; return v === '' ? null : Number(v); };
       const body = { name: document.getElementById('race-name').value || 'Carrera', race_date: document.getElementById('race-date').value,
-        distance_km: num('race-km'), ascent_m: num('race-asc'), target_time_h: num('race-time') };
+        distance_km: num('race-km'), ascent_m: num('race-asc'), target_time_h: num('race-time'),
+        kind: document.getElementById('race-kind').value };
       const r = await fetch('/v1/race-goal', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!r.ok) { document.getElementById('race-plan').textContent = 'Revisa los datos: fecha, distancia y D+ deben ser válidos.'; return; }
       renderRace((await r.json()).race);

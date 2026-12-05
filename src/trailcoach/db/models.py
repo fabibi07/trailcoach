@@ -683,6 +683,7 @@ class RaceGoal(Base):
     distance_km: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
     ascent_m: Mapped[float | None] = mapped_column(Numeric(8, 1))
     target_time_h: Mapped[float | None] = mapped_column(Numeric(6, 2))
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="trail")
 
 
 class Injury(Base):

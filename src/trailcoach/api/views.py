@@ -558,6 +558,7 @@ class RaceGoalIn(BaseModel):
     distance_km: float = Field(gt=0, le=400)
     ascent_m: float | None = Field(default=None, ge=0, le=30000)
     target_time_h: float | None = Field(default=None, gt=0, le=100)
+    kind: str = Field(default="trail", pattern="^(trail|running)$")
 
 
 def _race_payload(db, athlete: Athlete, goal: RaceGoal) -> dict[str, Any]:
@@ -625,6 +626,7 @@ def _race_payload(db, athlete: Athlete, goal: RaceGoal) -> dict[str, Any]:
             "distance_km": float(goal.distance_km),
             "ascent_m": float(goal.ascent_m) if goal.ascent_m is not None else None,
             "target_time_h": float(goal.target_time_h) if goal.target_time_h is not None else None,
+            "kind": goal.kind,
         },
         "plan": plan,
     }
@@ -663,6 +665,7 @@ def put_race_goal(body: RaceGoalIn) -> dict[str, Any]:
         goal.distance_km = body.distance_km
         goal.ascent_m = body.ascent_m
         goal.target_time_h = body.target_time_h
+        goal.kind = body.kind
         db.flush()
         return {"race": _race_payload(db, athlete, goal)}
 
