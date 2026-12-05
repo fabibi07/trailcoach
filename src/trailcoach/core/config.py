@@ -35,11 +35,12 @@ class Settings(BaseSettings):
     # API key personal de Garmin Connect; nunca se guarda en la base de datos
     garmin_personal_api_key: SecretStr | None = Field(default=None, alias="GARMIN_PERSONAL_API_KEY")
 
-    # Coach IA: proveedor "openai" o "anthropic"; las keys solo viven en .env
+    # Coach IA: proveedor "openai", "anthropic" o "gemini"; las keys solo viven en .env
     ai_provider: str = Field(default="openai", alias="AI_PROVIDER")
     ai_model: str | None = Field(default=None, alias="AI_MODEL")
     openai_api_key: SecretStr | None = Field(default=None, alias="OPENAI_API_KEY")
     anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
+    gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
 
     class Config:
         env_file = ".env"

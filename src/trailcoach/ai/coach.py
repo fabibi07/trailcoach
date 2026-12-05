@@ -25,6 +25,7 @@ PRICES_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5": (1.0, 5.0),
     "gpt-4.1-mini": (0.40, 1.60),
     "gpt-4o-mini": (0.15, 0.60),
+    "gemini-2.0-flash": (0.10, 0.40),
 }
 USAGE_LOG = Path("data/coach_usage.jsonl")
 
@@ -89,6 +90,25 @@ def _call(provider: str, model: str, key: str, prompt: str) -> tuple[str, int, i
         d = r.json()
         u = d.get("usage", {})
         return str(d["content"][0]["text"]), u.get("input_tokens", 0), u.get("output_tokens", 0)
+    if provider == "gemini":
+        r = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": key},
+            json={
+                "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": 900},
+            },
+            timeout=90.0,
+        )
+        r.raise_for_status()
+        d = r.json()
+        u = d.get("usageMetadata", {})
+        return (
+            str(d["candidates"][0]["content"]["parts"][0]["text"]),
+            u.get("promptTokenCount", 0),
+            u.get("candidatesTokenCount", 0),
+        )
     r = httpx.post(
         "https://api.openai.com/v1/chat/completions",
         headers={"Authorization": f"Bearer {key}"},
@@ -119,15 +139,22 @@ def ask(question: str, context: dict[str, Any]) -> dict[str, Any]:
     if provider == "anthropic":
         secret = settings.anthropic_api_key
         model = settings.ai_model or "claude-sonnet-4-5"
+    elif provider == "gemini":
+        secret = settings.gemini_api_key
+        model = settings.ai_model or "gemini-2.0-flash"
     else:
         secret = settings.openai_api_key
         model = settings.ai_model or "gpt-4.1-mini"
     prompt = build_prompt(question, context)
     if secret is None:
+        var = {
+            "anthropic": "ANTHROPIC_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+        }.get(provider, "OPENAI_API_KEY")
         return {
             "answer": None,
             "provider": provider,
-            "error": "Coach IA sin configurar: falta la API key en .env.",
+            "error": f"Coach IA sin configurar: falta {var} en .env.",
         }
     try:
         answer, tin, tout = _call(provider, model, secret.get_secret_value(), prompt)
