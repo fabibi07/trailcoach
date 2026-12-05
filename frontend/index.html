@@ -16,20 +16,13 @@
     .tabs::-webkit-scrollbar { display:none; } .tabs { scrollbar-width:none; }
     .zbar { display:flex; height:1.4rem; border-radius:.4rem; overflow:hidden; margin:.3rem 0; }
     .zbar div { display:flex; align-items:center; justify-content:center; font-size:.7rem; color:#0f172a; font-weight:600; }
-    @media (max-width:600px) {
-      body { padding:.5rem; }
-      .grid { grid-template-columns:1fr; }
-      .cards { grid-template-columns: repeat(2, 1fr); }
-      .card .value { font-size:1.2rem; }
-      #activity .two-col > .panel:first-child { max-height:40vh !important; }
-    }
     .tab { background:var(--panel); color:var(--text); border:none; padding:.5rem 1rem; border-radius:.5rem; cursor:pointer; }
     .tab.active { background:var(--accent); }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
     .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap:1.25rem; }
     .grid-1 { grid-template-columns: 1fr; }
-    .panel { background:var(--panel); border-radius:.75rem; padding:1rem; }
+    .panel { background:var(--panel); border-radius:.75rem; padding:1rem; overflow-x:auto; }
     .panel.wide { grid-column: 1 / -1; }
     .panel .expand-btn { float:right; background:none; border:1px solid #334155; color:var(--muted); border-radius:.3rem; padding:.05rem .4rem; cursor:pointer; font-size:.8rem; }
     .panel .expand-btn:hover { color:var(--text); border-color:var(--muted); }
@@ -81,6 +74,19 @@
     .check.ok::before { content:'✔ '; color:var(--ok); }
     .check.no::before { content:'✘ '; color:var(--warn); }
     .answer { white-space:pre-wrap; line-height:1.45; margin-top:.75rem; }
+    @media (max-width:600px) {
+      body { padding:.5rem; }
+      body > * { max-width:100%; }
+      .grid { grid-template-columns:1fr; }
+      .cards { grid-template-columns: repeat(2, 1fr); }
+      .card .value { font-size:1.2rem; }
+      .panel { padding:.75rem; }
+      .chart { height:260px; }
+      table { font-size:.78rem; }
+      th, td { padding:.3rem .35rem; }
+      h2 { font-size:1.05rem; }
+      #activity .two-col > .panel:first-child { max-height:40vh !important; }
+    }
   </style>
 </head>
 <body>

@@ -16,13 +16,39 @@ verdad: sync, umbrales, cargas y dashboard con datos reales de otra persona.
 ## Opción B — Ver tu dashboard en vivo (feedback de interfaz)
 
 Si ambos usan Tailscale, puedes compartir tu nodo y el compañero abre tu
-dashboard en su navegador viendo **tus datos**. Sirve para opinar de la
-interfaz y de si se entienden las métricas, sin instalar nada.
+dashboard en su navegador viendo **tus datos** — incluso **desde su celular**.
+Sirve para opinar de la interfaz y de si se entienden las métricas, sin
+instalar nada.
 
-- En Tailscale admin: compartes la máquina con su cuenta (botón Share).
-- Él abre `http://<tu-ip-tailscale>:8000` — y tú arrancas el servidor con
-  `--host 0.0.0.0` para esa sesión (luego vuelve a 127.0.0.1).
-- Ojo: ve tus datos personales de salud. Solo con alguien de confianza.
+### Paso a paso para compartir (incluye celular)
+
+**Tú (dueño de los datos), una sola vez:**
+
+1. Instala Tailscale en tu PC si no lo tienes: <https://tailscale.com/download>
+   e inicia sesión.
+2. Abre una terminal en la carpeta trailcoach y arranca el servidor accesible
+   desde la red Tailscale:
+   - Windows: `.venv\Scripts\python.exe -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port 8000`
+   - macOS: `.venv/bin/python -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port 8000`
+3. Si Windows pregunta por el **firewall**, permite el acceso en redes privadas.
+4. Obtén tu IP de Tailscale ejecutando `tailscale ip -4` (algo como `100.64.x.x`).
+5. Comparte tu PC: entra a <https://login.tailscale.com/admin/machines>, busca
+   tu máquina, menú **⋯ → Share**, y escribe el correo de tu compañero.
+
+**Tu compañero:**
+
+1. Acepta la invitación que le llega por correo y crea su cuenta Tailscale.
+2. Instala Tailscale en su celular (Android/iOS) o compu e inicia sesión.
+3. Abre en el navegador: `http://100.64.x.x:8000` (tu IP del paso 4).
+4. Verá el dashboard completo, adaptado a pantalla de celular.
+
+**Cuando terminen la sesión de feedback:**
+
+- En la consola de Tailscale, quita el share de la máquina.
+- Vuelve a arrancar el servidor como siempre (`--host 127.0.0.1`) para que no
+  quede accesible desde la red.
+
+Ojo: tu compañero ve tus datos personales de salud. Solo con alguien de confianza.
 
 ## Opción C — Capturas o videollamada (feedback rápido)
 
