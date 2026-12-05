@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
 
+    # Modo solo-lectura para compartir el dashboard: bloquea escrituras en la API
+    read_only: bool = Field(default=False, alias="READ_ONLY")
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

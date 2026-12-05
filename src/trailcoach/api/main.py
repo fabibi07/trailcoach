@@ -9,11 +9,12 @@ from uuid import UUID
 
 import polars as pl
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 
 from trailcoach.api.views import router as views_router
+from trailcoach.core.config import settings
 from trailcoach.db.models import (
     Activity,
     ActivityInterval,
@@ -46,6 +47,24 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="TrailCoach", version="0.1.0", lifespan=lifespan)
 app.include_router(views_router)
+
+# Modo solo-lectura (compartir dashboard): bloquea escrituras en la API.
+# El Coach IA (POST /v1/ask) sigue permitido: no modifica datos del atleta.
+_READ_ONLY_ALLOWED = {("POST", "/v1/ask")}
+
+
+@app.middleware("http")
+async def read_only_guard(request, call_next):
+    if (
+        settings.read_only
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and (request.method, request.url.path) not in _READ_ONLY_ALLOWED
+    ):
+        return JSONResponse(
+            {"detail": "Instancia en modo solo-lectura (compartida)"},
+            status_code=403,
+        )
+    return await call_next(request)
 
 FRONTEND_DIR = Path(__file__).parent.parent.parent.parent / "frontend"
 if FRONTEND_DIR.exists():
