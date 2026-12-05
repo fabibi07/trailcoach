@@ -115,7 +115,7 @@
     <div class="grid">
       <div class="panel">
         <h2>Fitness, fatiga y forma</h2>
-        <p class="help"><b>Verde</b> (fitness): debe subir de a poco. <b>Roja</b> (fatiga): picos tras semanas duras. <b>Azul</b> (forma, eje derecho): bajo −10 (zona roja) estás cargando; sobre +25 (zona verde) estás muy descansado. Antes de una carrera busca forma entre +5 y +25.</p>
+        <p class="help"><b>Verde</b> (fitness): debe subir de a poco. <b>Roja</b> (fatiga): picos tras semanas duras. <b>Azul</b> (forma, eje derecho): bajo −10 (zona roja) estás cargando; sobre +25 (zona verde) estás muy descansado. Antes de una carrera busca forma entre +5 y +25. Líneas suavizadas a 7 días; el zoom inferior arranca en los últimos meses y puedes arrastrarlo para ver todo el historial.</p>
         <div id="pmc" class="chart"></div>
       </div>
       <div class="panel">
@@ -333,6 +333,7 @@
 
     // --- Dashboard ---
     let pmcChart, weeklyLoadChart, weeklyVolChart, thresholdsChart;
+let pmcDataCache = null;
     let profileCharts = [];
 
     async function loadDashboard() {
@@ -506,30 +507,54 @@
       if (!info) return;
       document.querySelectorAll('.active-card').forEach(x => x.classList.remove('active-card'));
       cardEl.classList.add('active-card');
+      const chartKeys = { ctl: ['CTL (fitness)', '#22c55e', d => d.ctl], atl: ['ATL (fatiga)', '#ef4444', d => d.atl], tsb: ['TSB (forma)', '#3b82f6', d => d.tsb] };
+      const withChart = chartKeys[k] && pmcDataCache;
       detail.style.display = 'block';
-      detail.innerHTML = `<div class="insight info" style="margin-top:.75rem"><div class="t">${info[0]}</div><div class="m">${info[1]}</div></div>`;
+      detail.innerHTML = `<div class="insight info" style="margin-top:.75rem"><div class="t">${info[0]}</div><div class="m">${info[1]}</div>` +
+        (withChart ? `<div id="card-spark" style="height:170px;margin-top:.5rem"></div>` : '') + `</div>`;
       openCard = k;
+      if (withChart) {
+        const [label, color, pick] = chartKeys[k];
+        const last90 = pmcDataCache.slice(-90);
+        const spark = echarts.init(document.getElementById('card-spark'));
+        spark.setOption({
+          backgroundColor: 'transparent',
+          tooltip: { trigger: 'axis' },
+          grid: { left: 45, right: 15, top: 25, bottom: 25 },
+          xAxis: { type: 'category', data: last90.map(d => d.date), axisLine: { lineStyle: { color: '#94a3b8' } }, axisLabel: { fontSize: 10 } },
+          yAxis: { type: 'value', scale: true, axisLine: { lineStyle: { color: '#94a3b8' } }, splitLine: { lineStyle: { color: '#334155' } } },
+          series: [{ name: label, type: 'line', data: last90.map(pick), showSymbol: false, smooth: true, lineStyle: { color, width: 2 }, areaStyle: { color, opacity: 0.12 } }]
+        }, true);
+      }
     }
 
     async function renderPmc() {
       const data = await fetch('/v1/pmc?from_date=2025-03-29').then(r => r.json());
+      pmcDataCache = data;
       if (!pmcChart) pmcChart = echarts.init(document.getElementById('pmc'));
       const dates = data.map(d => d.date);
+      const smooth7 = arr => arr.map((v, i) => {
+        const win = arr.slice(Math.max(0, i - 6), i + 1).filter(x => x != null);
+        return win.length ? +(win.reduce((a, b) => a + b, 0) / win.length).toFixed(2) : null;
+      });
+      const ctlS = smooth7(data.map(d => d.ctl));
+      const atlS = smooth7(data.map(d => d.atl));
+      const tsbS = smooth7(data.map(d => d.tsb));
       pmcChart.setOption({
         backgroundColor: 'transparent',
         tooltip: { trigger: 'axis' },
         legend: { data: ['CTL (fitness)', 'ATL (fatiga)', 'TSB (forma)'], textStyle: { color: '#cbd5e1' }, bottom: 0 },
         grid: { left: 50, right: 50, top: 40, bottom: 70 },
-        dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 25, height: 20 }],
+        dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 25, height: 20, start: 60, end: 100 }],
         xAxis: { type: 'category', data: dates, axisLine: { lineStyle: { color: '#94a3b8' } } },
         yAxis: [
           { type: 'value', name: 'CTL/ATL', axisLine: { lineStyle: { color: '#94a3b8' } }, splitLine: { lineStyle: { color: '#334155' } } },
           { type: 'value', name: 'TSB', axisLine: { lineStyle: { color: '#94a3b8' } }, splitLine: { show: false } }
         ],
         series: [
-          { name: 'CTL (fitness)', type: 'line', data: data.map(d => d.ctl), showSymbol: false, lineStyle: { color: '#22c55e', width: 2 } },
-          { name: 'ATL (fatiga)', type: 'line', data: data.map(d => d.atl), showSymbol: false, lineStyle: { color: '#ef4444', width: 2 } },
-          { name: 'TSB (forma)', type: 'line', data: data.map(d => d.tsb), showSymbol: false, yAxisIndex: 1, lineStyle: { color: '#3b82f6', width: 2 },
+          { name: 'CTL (fitness)', type: 'line', data: ctlS, showSymbol: false, lineStyle: { color: '#22c55e', width: 2.5 } },
+          { name: 'ATL (fatiga)', type: 'line', data: atlS, showSymbol: false, lineStyle: { color: '#ef4444', width: 2.5 } },
+          { name: 'TSB (forma)', type: 'line', data: tsbS, showSymbol: false, yAxisIndex: 1, lineStyle: { color: '#3b82f6', width: 3 },
             markLine: { silent: true, data: [{ yAxis: 0, lineStyle: { color: '#94a3b8', type: 'dashed' } }] },
             markArea: {
               silent: true,
@@ -541,6 +566,7 @@
           }
         ]
       }, true);
+      pmcChart.dispatchAction({ type: 'dataZoom', start: 60, end: 100 });
     }
 
     async function renderWeeklyLoad() {
