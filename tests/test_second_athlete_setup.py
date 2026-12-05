@@ -2,6 +2,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -10,7 +11,9 @@ from dotenv import dotenv_values
 
 import scripts.setup_second_athlete as second_athlete_setup
 from scripts.setup_second_athlete import (
+    ActivityRange,
     build_child_env,
+    date_chunks,
     find_athlete,
     instance_paths,
     launcher_text,
@@ -24,6 +27,14 @@ from scripts.setup_second_athlete import (
 def test_slugify_normalizes_spaces_and_accents():
     assert slugify("Esteban") == "esteban"
     assert slugify("  José María  ") == "jose_maria"
+
+
+def test_date_chunks_are_consecutive_and_non_overlapping():
+    assert date_chunks(date(2026, 1, 1), date(2026, 1, 10), 4) == [
+        (date(2026, 1, 1), date(2026, 1, 4)),
+        (date(2026, 1, 5), date(2026, 1, 8)),
+        (date(2026, 1, 9), date(2026, 1, 10)),
+    ]
 
 
 def test_child_env_is_isolated_and_scrubs_inherited_secret(tmp_path):
@@ -169,7 +180,12 @@ def test_main_builds_isolated_instance_and_passes_athlete_id(tmp_path, monkeypat
     monkeypatch.setattr(
         sys,
         "argv",
-        ["setup_second_athlete.py", "--nombre", "Esteban"],
+        ["setup_second_athlete.py", "--nombre", "Esteban", "--chunk-days", "4"],
+    )
+    monkeypatch.setattr(
+        second_athlete_setup,
+        "fetch_activity_range",
+        lambda key: ActivityRange(date(2026, 1, 1), date(2026, 1, 10), 2),
     )
     calls: list[list[str]] = []
     envs: list[dict[str, str]] = []
@@ -206,8 +222,14 @@ def test_main_builds_isolated_instance_and_passes_athlete_id(tmp_path, monkeypat
 
     second_athlete_setup.main()
 
-    ingest_cmd = next(cmd for cmd in calls if "ingest-garmin-connect" in cmd)
-    assert ingest_cmd[ingest_cmd.index("--athlete-id") + 1] == str(athlete_id)
+    ingest_cmds = [cmd for cmd in calls if "ingest-garmin-connect" in cmd]
+    assert len(ingest_cmds) == 3
+    for ingest_cmd in ingest_cmds:
+        assert ingest_cmd[ingest_cmd.index("--athlete-id") + 1] == str(athlete_id)
+        assert "--from-date" in ingest_cmd
+        assert "--to-date" in ingest_cmd
+    assert ingest_cmds[0][ingest_cmds[0].index("--from-date") + 1] == "2026-01-01"
+    assert ingest_cmds[-1][ingest_cmds[-1].index("--to-date") + 1] == "2026-01-10"
     assert any("estimate-thresholds" in cmd for cmd in calls)
     assert any("recalculate" in cmd for cmd in calls)
     assert all("GARMIN_PERSONAL_API_KEY" not in env for env in envs)

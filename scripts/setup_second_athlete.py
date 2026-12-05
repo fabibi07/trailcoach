@@ -14,6 +14,7 @@ import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -38,6 +39,13 @@ class InstancePaths:
     env_file: Path
 
 
+@dataclass(frozen=True)
+class ActivityRange:
+    start: date
+    end: date
+    count: int
+
+
 def slugify(nombre: str) -> str:
     normalized = unicodedata.normalize("NFKD", nombre.strip().lower())
     ascii_text = "".join(c for c in normalized if not unicodedata.combining(c))
@@ -58,6 +66,34 @@ def instance_paths(root: Path, slug: str) -> InstancePaths:
 
 def sqlite_url(path: Path) -> str:
     return f"sqlite:///{path.as_posix()}"
+
+
+def fetch_activity_range(garmin_key: str) -> ActivityRange | None:
+    from trailcoach.sources.garmin_connect_client import GarminConnectClient
+
+    client = GarminConnectClient(garmin_key)
+    items = list(client.iter_activities())
+    days = []
+    for item in items:
+        try:
+            days.append(date.fromisoformat(str(item.get("startTimeLocal"))[:10]))
+        except ValueError:
+            continue
+    if not days:
+        return None
+    return ActivityRange(start=min(days), end=max(days), count=len(items))
+
+
+def date_chunks(start: date, end: date, days: int) -> list[tuple[date, date]]:
+    if days < 1:
+        raise ValueError("chunk-days debe ser al menos 1")
+    chunks = []
+    current = start
+    while current <= end:
+        chunk_end = min(end, current + timedelta(days=days - 1))
+        chunks.append((current, chunk_end))
+        current = chunk_end + timedelta(days=1)
+    return chunks
 
 
 def build_child_env(base_env: dict[str, str], paths: InstancePaths) -> dict[str, str]:
@@ -113,7 +149,7 @@ def launcher_text(root: Path, paths: InstancePaths, puerto: int) -> str:
     lines.append(
         f'"{python_exe}" -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port {puerto}'
     )
-    return "\r\n".join(lines) + "\r\n"
+    return "\n".join(lines) + "\n"
 
 
 def canonical_uuid(raw: object) -> str:
@@ -216,12 +252,22 @@ def main() -> None:
     )
     ap.add_argument("--puerto", type=int, default=8001)
     ap.add_argument("--sexo", choices=["M", "F"], default="M")
+    ap.add_argument(
+        "--chunk-days",
+        type=int,
+        default=180,
+        help="días por lote de descarga inicial; 0 desactiva el troceado",
+    )
     args = ap.parse_args()
 
     try:
         slug = slugify(args.nombre)
     except ValueError as exc:
         print(f"ERROR: {exc}")
+        sys.exit(2)
+
+    if args.chunk_days < 0:
+        print("ERROR: chunk-days no puede ser negativo")
         sys.exit(2)
 
     paths = instance_paths(ROOT, slug)
@@ -231,13 +277,28 @@ def main() -> None:
         print(f"ERROR: {exc}")
         sys.exit(2)
 
+    activity_range = None
+    if args.chunk_days:
+        print("--- consultando historial de Garmin para trocear la descarga")
+        try:
+            activity_range = fetch_activity_range(garmin_key)
+        except Exception as exc:
+            print(f"ERROR consultando Garmin: {exc}")
+            sys.exit(1)
+        if activity_range is not None:
+            chunks = date_chunks(activity_range.start, activity_range.end, args.chunk_days)
+            print(
+                f"--- historial: {activity_range.count} actividades, "
+                f"{activity_range.start} a {activity_range.end}, {len(chunks)} lotes"
+            )
+
     for directory in [paths.raw, paths.processed]:
         directory.mkdir(parents=True, exist_ok=True)
     write_instance_env(paths.env_file, garmin_key)
     env = build_child_env(os.environ, paths)
 
     def run(cmd: list[str], desc: str) -> bool:
-        print(f"--- {desc}")
+        print(f"--- {desc}", flush=True)
         result = subprocess.run([str(VENV_PY), *cmd], cwd=ROOT, env=env)
         if result.returncode != 0:
             print(f"ERROR en {desc} (codigo {result.returncode})")
@@ -281,17 +342,42 @@ def main() -> None:
     else:
         print(f"--- reutilizando atleta existente {athlete_id}")
 
+    ingest_steps = []
+    if activity_range is not None and args.chunk_days:
+        chunks = date_chunks(activity_range.start, activity_range.end, args.chunk_days)
+        for index, (chunk_start, chunk_end) in enumerate(chunks, start=1):
+            ingest_steps.append(
+                (
+                    [
+                        "-m",
+                        "trailcoach.cli.main",
+                        "ingest-garmin-connect",
+                        "--athlete-id",
+                        athlete_id,
+                        "--from-date",
+                        chunk_start.isoformat(),
+                        "--to-date",
+                        chunk_end.isoformat(),
+                    ],
+                    f"descarga Garmin {index}/{len(chunks)} ({chunk_start} a {chunk_end})",
+                )
+            )
+    else:
+        ingest_steps.append(
+            (
+                [
+                    "-m",
+                    "trailcoach.cli.main",
+                    "ingest-garmin-connect",
+                    "--athlete-id",
+                    athlete_id,
+                ],
+                "primera descarga Garmin",
+            )
+        )
+
     steps = [
-        (
-            [
-                "-m",
-                "trailcoach.cli.main",
-                "ingest-garmin-connect",
-                "--athlete-id",
-                athlete_id,
-            ],
-            "primera descarga Garmin",
-        ),
+        *ingest_steps,
         (
             [
                 "-m",
