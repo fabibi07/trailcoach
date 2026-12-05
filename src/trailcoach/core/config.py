@@ -1,10 +1,16 @@
+import os
 from pathlib import Path
 
 from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=os.environ.get("TRAILCOACH_ENV_FILE") or ".env",
+        env_file_encoding="utf-8",
+    )
+
     env: str = Field(default="development", alias="ENV")
     database_url: str = Field(
         default="postgresql+psycopg2://trailcoach:trailcoach@localhost:5432/trailcoach",
@@ -44,10 +50,6 @@ class Settings(BaseSettings):
 
     # Modo solo-lectura para compartir el dashboard: bloquea escrituras en la API
     read_only: bool = Field(default=False, alias="READ_ONLY")
-
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
 
     @property
     def db_url(self) -> str:

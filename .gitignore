@@ -38,3 +38,4 @@ data/
 Thumbs.db
 
 backups/
+scripts/run_*.bat

@@ -1,80 +1,347 @@
 """Monta una segunda instancia de TrailCoach para otro atleta en este PC.
 
-Uso: python scripts/setup_second_athlete.py --nombre "Esteban" --key "GCDC_..." [--puerto 8001]
-
-Crea datos completamente separados (BD, raw, procesados), crea el atleta,
-hace la primera descarga de Garmin y deja instrucciones para arrancar.
+Uso recomendado: python scripts/setup_second_athlete.py --nombre "Esteban"
+La key se lee de data/trailcoach_esteban.env si existe; si no, se pedirá sin
+mostrarla en pantalla. También puede pasarse con --key, pero esa forma puede
+quedar en el historial de PowerShell.
 """
 import argparse
+import getpass
 import os
+import re
+import sqlite3
 import subprocess
 import sys
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
+
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
+
+SECRET_ENV_VARS = (
+    "GARMIN_PERSONAL_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+)
+
+
+@dataclass(frozen=True)
+class InstancePaths:
+    db: Path
+    raw: Path
+    processed: Path
+    env_file: Path
+
+
+def slugify(nombre: str) -> str:
+    normalized = unicodedata.normalize("NFKD", nombre.strip().lower())
+    ascii_text = "".join(c for c in normalized if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9]+", "_", ascii_text).strip("_")
+    if not slug:
+        raise ValueError("el nombre no produce un identificador válido")
+    return slug
+
+
+def instance_paths(root: Path, slug: str) -> InstancePaths:
+    return InstancePaths(
+        db=root / "data" / f"trailcoach_{slug}.db",
+        raw=root / "data" / f"raw_{slug}",
+        processed=root / "data" / f"processed_{slug}",
+        env_file=root / "data" / f"trailcoach_{slug}.env",
+    )
+
+
+def sqlite_url(path: Path) -> str:
+    return f"sqlite:///{path.as_posix()}"
+
+
+def build_child_env(base_env: dict[str, str], paths: InstancePaths) -> dict[str, str]:
+    env = dict(base_env)
+    for name in SECRET_ENV_VARS:
+        env.pop(name, None)
+    env.update(
+        {
+            "SQLITE_PATH": str(paths.db),
+            "RAW_ROOT": str(paths.raw),
+            "PROCESSED_ROOT": str(paths.processed),
+            "DATABASE_URL": sqlite_url(paths.db),
+            "TRAILCOACH_ENV_FILE": str(paths.env_file),
+            "USE_SQLITE": "true",
+        }
+    )
+    return env
+
+
+def dotenv_quote(value: str) -> str:
+    if not value or "\n" in value or "\r" in value:
+        raise ValueError("la key está vacía o contiene saltos de línea")
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def write_instance_env(path: Path, garmin_key: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key_line = f"GARMIN_PERSONAL_API_KEY={dotenv_quote(garmin_key)}"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    for index, line in enumerate(lines):
+        if line.strip().startswith("GARMIN_PERSONAL_API_KEY="):
+            lines[index] = key_line
+            break
+    else:
+        lines.insert(0, key_line)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def launcher_text(root: Path, paths: InstancePaths, puerto: int) -> str:
+    python_exe = root / ".venv" / "Scripts" / "python.exe"
+    lines = [
+        "@echo off",
+        f'cd /d "{root}"',
+        f'set "SQLITE_PATH={paths.db}"',
+        f'set "RAW_ROOT={paths.raw}"',
+        f'set "PROCESSED_ROOT={paths.processed}"',
+        f'set "DATABASE_URL={sqlite_url(paths.db)}"',
+        f'set "TRAILCOACH_ENV_FILE={paths.env_file}"',
+        'set "USE_SQLITE=true"',
+    ]
+    lines.extend(f'set "{name}="' for name in SECRET_ENV_VARS)
+    lines.append(
+        f'"{python_exe}" -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port {puerto}'
+    )
+    return "\r\n".join(lines) + "\r\n"
+
+
+def canonical_uuid(raw: object) -> str:
+    return str(UUID(str(raw)))
+
+
+def find_athlete(db_path: Path, nombre: str) -> str | None:
+    if not db_path.exists():
+        return None
+    con = sqlite3.connect(db_path)
+    try:
+        rows = con.execute("SELECT id, display_name FROM athlete").fetchall()
+    finally:
+        con.close()
+    if not rows:
+        return None
+    exact = [row for row in rows if row[1] == nombre]
+    if len(exact) == 1:
+        return canonical_uuid(exact[0][0])
+    if len(exact) > 1:
+        raise RuntimeError(f"hay varios atletas llamados {nombre!r} en la base de la instancia")
+    if len(rows) == 1:
+        return canonical_uuid(rows[0][0])
+    raise RuntimeError(
+        "la base de la instancia tiene varios atletas y ninguno coincide exactamente "
+        f"con {nombre!r}; revisa la instancia antes de continuar"
+    )
+
+
+def validation_summary(db_path: Path, athlete_id: str) -> dict[str, int]:
+    athlete_hex = UUID(athlete_id).hex
+    con = sqlite3.connect(db_path)
+    try:
+        def count(sql: str) -> int:
+            return int(con.execute(sql, (athlete_hex,)).fetchone()[0])
+
+        return {
+            "activities": count("SELECT COUNT(*) FROM activity WHERE athlete_id=?"),
+            "wellness_days": count("SELECT COUNT(*) FROM wellness_daily WHERE athlete_id=?"),
+            "sleep_days": count(
+                "SELECT COUNT(*) FROM wellness_daily WHERE athlete_id=? "
+                "AND (sleep_duration_s IS NOT NULL OR sleep_score IS NOT NULL)"
+            ),
+            "hrv_days": count(
+                "SELECT COUNT(*) FROM wellness_daily WHERE athlete_id=? "
+                "AND (hrv_ms IS NOT NULL OR hrv_status IS NOT NULL)"
+            ),
+        }
+    finally:
+        con.close()
+
+
+def validate_key(key: str) -> str:
+    key = key.strip()
+    if not key:
+        raise ValueError("la key de Garmin no puede estar vacía")
+    if "\n" in key or "\r" in key:
+        raise ValueError("la key de Garmin no puede contener saltos de línea")
+    return key
+
+
+def resolve_key(args: argparse.Namespace, default_key_file: Path) -> str:
+    if args.key:
+        return validate_key(args.key)
+
+    key_file = Path(args.key_file) if args.key_file else default_key_file
+    if key_file.exists():
+        values = dotenv_values(key_file)
+        key = values.get("GARMIN_PERSONAL_API_KEY")
+        if key:
+            print(f"--- usando key guardada en {key_file}")
+            return validate_key(str(key))
+        raise ValueError(f"{key_file} existe pero no contiene GARMIN_PERSONAL_API_KEY")
+    if args.key_file:
+        raise ValueError(f"no existe el archivo de key indicado: {key_file}")
+
+    return validate_key(
+        getpass.getpass("Pega la Garmin Personal API key del atleta y pulsa Enter: ")
+    )
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--nombre", required=True)
-    ap.add_argument("--key", required=True, help="Garmin Personal API key del atleta")
+    ap.add_argument(
+        "--key",
+        default=None,
+        help=(
+            "Garmin Personal API key del atleta; si se omite se lee del archivo local "
+            "o se pide sin mostrarla"
+        ),
+    )
+    ap.add_argument(
+        "--key-file",
+        default=None,
+        help=(
+            "archivo .env local con GARMIN_PERSONAL_API_KEY; "
+            "por defecto data/trailcoach_<nombre>.env"
+        ),
+    )
     ap.add_argument("--puerto", type=int, default=8001)
-    ap.add_argument("--sexo", default="M")
+    ap.add_argument("--sexo", choices=["M", "F"], default="M")
     args = ap.parse_args()
 
-    slug = args.nombre.lower().strip().replace(" ", "_")
-    env = dict(os.environ)
-    env.update({
-        "SQLITE_PATH": str(ROOT / "data" / f"trailcoach_{slug}.db"),
-        "RAW_ROOT": str(ROOT / "data" / f"raw_{slug}"),
-        "PROCESSED_ROOT": str(ROOT / "data" / f"processed_{slug}"),
-        "GARMIN_PERSONAL_API_KEY": args.key,
-        "USE_SQLITE": "true",
-    })
-    for d in [env["RAW_ROOT"], env["PROCESSED_ROOT"]]:
-        Path(d).mkdir(parents=True, exist_ok=True)
+    try:
+        slug = slugify(args.nombre)
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        sys.exit(2)
+
+    paths = instance_paths(ROOT, slug)
+    try:
+        garmin_key = resolve_key(args, paths.env_file)
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        sys.exit(2)
+
+    for directory in [paths.raw, paths.processed]:
+        directory.mkdir(parents=True, exist_ok=True)
+    write_instance_env(paths.env_file, garmin_key)
+    env = build_child_env(os.environ, paths)
 
     def run(cmd: list[str], desc: str) -> bool:
         print(f"--- {desc}")
-        r = subprocess.run([str(VENV_PY), *cmd], cwd=ROOT, env=env)
-        if r.returncode != 0:
-            print(f"ERROR en {desc} (codigo {r.returncode})")
+        result = subprocess.run([str(VENV_PY), *cmd], cwd=ROOT, env=env)
+        if result.returncode != 0:
+            print(f"ERROR en {desc} (codigo {result.returncode})")
             return False
         return True
 
+    bat = ROOT / "scripts" / f"run_{slug}.bat"
+    bat.write_text(launcher_text(ROOT, paths, args.puerto), encoding="utf-8")
+
     if not run(["-m", "alembic", "upgrade", "head"], "migraciones"):
         sys.exit(1)
-    if not run(["-m", "trailcoach.cli.main", "create-athlete",
-                "--name", args.nombre, "--sex", args.sexo], "crear atleta"):
-        print("(si ya existe, continua)")
-    if not run(["-m", "trailcoach.cli.main", "ingest-garmin-connect"], "primera descarga Garmin"):
+
+    try:
+        athlete_id = find_athlete(paths.db, args.nombre)
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}")
         sys.exit(1)
 
-    print(f"""
-LISTO. Para arrancar la instancia de {args.nombre} (puerto {args.puerto}):
+    if athlete_id is None:
+        if not run(
+            [
+                "-m",
+                "trailcoach.cli.main",
+                "create-athlete",
+                "--name",
+                args.nombre,
+                "--sex",
+                args.sexo,
+            ],
+            "crear atleta",
+        ):
+            sys.exit(1)
+        try:
+            athlete_id = find_athlete(paths.db, args.nombre)
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}")
+            sys.exit(1)
+        if athlete_id is None:
+            print("ERROR: no se pudo confirmar el atleta recién creado")
+            sys.exit(1)
+    else:
+        print(f"--- reutilizando atleta existente {athlete_id}")
 
-  $env:SQLITE_PATH='{env['SQLITE_PATH']}'
-  $env:RAW_ROOT='{env['RAW_ROOT']}'
-  $env:PROCESSED_ROOT='{env['PROCESSED_ROOT']}'
-  $env:GARMIN_PERSONAL_API_KEY='(su key)'
-  .venv\\Scripts\\python.exe -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port {args.puerto}
+    steps = [
+        (
+            [
+                "-m",
+                "trailcoach.cli.main",
+                "ingest-garmin-connect",
+                "--athlete-id",
+                athlete_id,
+            ],
+            "primera descarga Garmin",
+        ),
+        (
+            [
+                "-m",
+                "trailcoach.cli.main",
+                "estimate-thresholds",
+                "--athlete-id",
+                athlete_id,
+                "--apply",
+            ],
+            "estimación inicial de umbrales",
+        ),
+        (
+            [
+                "-m",
+                "trailcoach.cli.main",
+                "recalculate",
+                "--athlete-id",
+                athlete_id,
+            ],
+            "cálculo inicial de cargas",
+        ),
+    ]
+    for cmd, desc in steps:
+        if not run(cmd, desc):
+            sys.exit(1)
 
-O usa: scripts\\run_{slug}.bat  (se genera a continuacion)
-""")
-
-    bat = ROOT / "scripts" / f"run_{slug}.bat"
-    bat.write_text(
-        f"@echo off\r\ncd /d \"{ROOT}\"\r\n"
-        f"set SQLITE_PATH={env['SQLITE_PATH']}\r\n"
-        f"set RAW_ROOT={env['RAW_ROOT']}\r\n"
-        f"set PROCESSED_ROOT={env['PROCESSED_ROOT']}\r\n"
-        f"set GARMIN_PERSONAL_API_KEY={args.key}\r\n"
-        f"set USE_SQLITE=true\r\n"
-        f"\".venv\\Scripts\\python.exe\" -m uvicorn trailcoach.api.main:app --host 0.0.0.0 --port {args.puerto}\r\n",
-        encoding="utf-8",
+    summary = validation_summary(paths.db, athlete_id)
+    print(
+        "VALIDACION BD: "
+        f"actividades={summary['activities']} "
+        f"dias_bienestar={summary['wellness_days']} "
+        f"dias_sueno={summary['sleep_days']} "
+        f"dias_hrv={summary['hrv_days']}"
     )
-    print(f"script de arranque creado: scripts/run_{slug}.bat")
+    print(f"""
+LISTO. Instancia de {args.nombre} preparada.
+
+Atleta: {athlete_id}
+BD: {paths.db}
+RAW: {paths.raw}
+Procesados: {paths.processed}
+Entorno local: {paths.env_file}
+Arranque: scripts\\run_{slug}.bat
+URL: http://127.0.0.1:{args.puerto}
+
+La key de Garmin no está en el .bat ni se imprime en consola; solo está en el
+archivo local ignorado por git indicado arriba. El coach IA de esta instancia
+queda sin key propia hasta que decidas si copias la configuración de Gemini a
+ese archivo de entorno.
+""")
 
 
 if __name__ == "__main__":
