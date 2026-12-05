@@ -19,6 +19,7 @@ from scripts.setup_second_athlete import (
     launcher_text,
     resolve_key,
     slugify,
+    sync_script_text,
     validation_summary,
     write_instance_env,
 )
@@ -70,6 +71,19 @@ def test_instance_env_roundtrip_without_exposing_key_in_launcher(tmp_path):
     assert str(paths.env_file) in launcher
     assert 'set "GARMIN_PERSONAL_API_KEY="' in launcher
     assert "--port 8001" in launcher
+
+
+def test_sync_script_is_isolated_and_uses_instance_athlete(tmp_path):
+    paths = instance_paths(tmp_path, "esteban")
+    athlete_id = "12345678-1234-5678-1234-567812345678"
+
+    script = sync_script_text(tmp_path, paths, athlete_id, "esteban")
+
+    assert 'set "GARMIN_PERSONAL_API_KEY="' in script
+    assert str(paths.env_file) in script
+    assert str(paths.db) in script
+    assert f"sync-daily --athlete-id {athlete_id}" in script
+    assert "logs\\sync_esteban.log" in script
 
 
 def test_write_instance_env_preserves_other_local_settings(tmp_path):
@@ -235,6 +249,9 @@ def test_main_builds_isolated_instance_and_passes_athlete_id(tmp_path, monkeypat
     assert all("GARMIN_PERSONAL_API_KEY" not in env for env in envs)
     assert all(env["TRAILCOACH_ENV_FILE"].endswith("trailcoach_esteban.env") for env in envs)
     assert secret not in (tmp_path / "scripts" / "run_esteban.bat").read_text(encoding="utf-8")
+    sync_script = (tmp_path / "scripts" / "sync_esteban.bat").read_text(encoding="utf-8")
+    assert secret not in sync_script
+    assert f"sync-daily --athlete-id {athlete_id}" in sync_script
     assert dotenv_values(tmp_path / "data" / "trailcoach_esteban.env")[
         "GARMIN_PERSONAL_API_KEY"
     ] == secret

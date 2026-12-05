@@ -152,6 +152,33 @@ def launcher_text(root: Path, paths: InstancePaths, puerto: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+def sync_script_text(root: Path, paths: InstancePaths, athlete_id: str, slug: str) -> str:
+    python_exe = root / ".venv" / "Scripts" / "python.exe"
+    log_file = f"logs\\sync_{slug}.log"
+    lines = [
+        "@echo off",
+        f'cd /d "{root}"',
+        "if not exist logs mkdir logs",
+        'set "PYTHONIOENCODING=utf-8"',
+        f'set "SQLITE_PATH={paths.db}"',
+        f'set "RAW_ROOT={paths.raw}"',
+        f'set "PROCESSED_ROOT={paths.processed}"',
+        f'set "DATABASE_URL={sqlite_url(paths.db)}"',
+        f'set "TRAILCOACH_ENV_FILE={paths.env_file}"',
+        'set "USE_SQLITE=true"',
+    ]
+    lines.extend(f'set "{name}="' for name in SECRET_ENV_VARS)
+    lines.extend(
+        [
+            f"echo ==== %date% %time% ==== >> {log_file}",
+            f'"{python_exe}" -m trailcoach.cli.main sync-daily --athlete-id {athlete_id} '
+            f">> {log_file} 2>&1",
+            f"echo exit=%errorlevel% >> {log_file}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def canonical_uuid(raw: object) -> str:
     return str(UUID(str(raw)))
 
@@ -342,6 +369,9 @@ def main() -> None:
     else:
         print(f"--- reutilizando atleta existente {athlete_id}")
 
+    sync_bat = ROOT / "scripts" / f"sync_{slug}.bat"
+    sync_bat.write_text(sync_script_text(ROOT, paths, athlete_id, slug), encoding="utf-8")
+
     ingest_steps = []
     if activity_range is not None and args.chunk_days:
         chunks = date_chunks(activity_range.start, activity_range.end, args.chunk_days)
@@ -421,6 +451,7 @@ RAW: {paths.raw}
 Procesados: {paths.processed}
 Entorno local: {paths.env_file}
 Arranque: scripts\\run_{slug}.bat
+Sync manual/programado: scripts\\sync_{slug}.bat
 URL: http://127.0.0.1:{args.puerto}
 
 La key de Garmin no está en el .bat ni se imprime en consola; solo está en el

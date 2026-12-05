@@ -39,3 +39,4 @@ Thumbs.db
 
 backups/
 scripts/run_*.bat
+scripts/sync_*.bat
