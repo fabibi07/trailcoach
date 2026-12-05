@@ -23,12 +23,18 @@ from trailcoach.db.models import (
     AthleteThreshold,
     DailyLoad,
     DedupeReview,
+    Injury,
     SourceActivity,
     TrainingMetricDaily,
 )
 from trailcoach.db.session import SessionLocal, get_db
 from trailcoach.training.engine import activity_day
-from trailcoach.training.insights import build_insights, sort_insights, stale_threshold_insight
+from trailcoach.training.insights import (
+    build_insights,
+    injury_insight,
+    sort_insights,
+    stale_threshold_insight,
+)
 from trailcoach.training.recovery import recovery_insights, wellness_series
 from trailcoach.training.thresholds import get_thresholds, stale_thresholds
 
@@ -489,6 +495,27 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
                 ),
             }
         )
+    active_injuries = (
+        db.query(Injury)
+        .filter(Injury.athlete_id == athlete.id, Injury.end_date.is_(None))
+        .order_by(Injury.severity.desc())
+        .all()
+    )
+    injuries_payload = [
+        {
+            "id": str(i.id),
+            "start_date": i.start_date.isoformat(),
+            "zone": i.zone,
+            "kind": i.kind,
+            "severity": i.severity,
+            "notes": i.notes,
+            "days_active": (today - i.start_date).days,
+        }
+        for i in active_injuries
+    ]
+    inj_insight = injury_insight(injuries_payload, today)
+    if inj_insight is not None:
+        health_insights.append(asdict(inj_insight))
     insights = sort_insights(
         [*(asdict(i) for i in rec), *insights, *stale_insights, *health_insights]
     )
@@ -514,6 +541,7 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
         "readiness": ready,
         "last_7d": last_7d,
         "last_28d": last_28d,
+        "injuries": injuries_payload,
         "insights": insights,
         "thresholds_active": {
             kind: {

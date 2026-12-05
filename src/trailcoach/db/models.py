@@ -683,3 +683,24 @@ class RaceGoal(Base):
     distance_km: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
     ascent_m: Mapped[float | None] = mapped_column(Numeric(8, 1))
     target_time_h: Mapped[float | None] = mapped_column(Numeric(6, 2))
+
+
+class Injury(Base):
+    """Lesión o molestia reportada por el atleta (autoreportada, no detectada).
+
+    `end_date` nulo = molestia activa. El sistema no diagnostica: solo
+    registra lo que el atleta declara y lo usa para contextualizar avisos.
+    """
+
+    __tablename__ = "injury"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    athlete_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("athlete.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    zone: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="molestia")
+    severity: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    notes: Mapped[str | None] = mapped_column(String(500))

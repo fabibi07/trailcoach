@@ -21,6 +21,7 @@ from trailcoach.db.models import (
     ActivityStreamSet,
     ActivityZoneTime,
     Athlete,
+    Injury,
     RaceGoal,
     WellnessDaily,
 )
@@ -668,6 +669,81 @@ def put_race_goal(body: RaceGoalIn) -> dict[str, Any]:
 
 class AskIn(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
+
+
+class InjuryIn(BaseModel):
+    start_date: date
+    zone: str = Field(min_length=2, max_length=64)
+    kind: str = Field(default="molestia", pattern="^(molestia|dolor|lesion)$")
+    severity: int = Field(ge=1, le=5)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+def _injury_dict(i: Injury) -> dict[str, Any]:
+    return {
+        "id": str(i.id),
+        "start_date": i.start_date.isoformat(),
+        "end_date": i.end_date.isoformat() if i.end_date else None,
+        "zone": i.zone,
+        "kind": i.kind,
+        "severity": i.severity,
+        "notes": i.notes,
+        "days_active": (date.today() - i.start_date).days if i.end_date is None else None,
+    }
+
+
+@router.get("/v1/injuries")
+def list_injuries(include_resolved: bool = True) -> dict[str, Any]:
+    """Lesiones y molestias autoreportadas; activas primero."""
+    with get_db() as db:
+        athlete = _athlete(db)
+        q = db.query(Injury).filter(Injury.athlete_id == athlete.id)
+        if not include_resolved:
+            q = q.filter(Injury.end_date.is_(None))
+        rows = q.order_by(Injury.end_date.is_(None).desc(), Injury.start_date.desc()).all()
+        return {"injuries": [_injury_dict(i) for i in rows]}
+
+
+@router.post("/v1/injuries")
+def create_injury(body: InjuryIn) -> dict[str, Any]:
+    if body.start_date > date.today():
+        raise HTTPException(422, "start_date no puede ser futura")
+    with get_db() as db:
+        athlete = _athlete(db)
+        injury = Injury(
+            athlete_id=athlete.id,
+            start_date=body.start_date,
+            zone=body.zone.strip(),
+            kind=body.kind,
+            severity=body.severity,
+            notes=body.notes,
+        )
+        db.add(injury)
+        db.flush()
+        return {"injury": _injury_dict(injury)}
+
+
+@router.put("/v1/injuries/{injury_id}/resolve")
+def resolve_injury(injury_id: UUID) -> dict[str, Any]:
+    with get_db() as db:
+        injury = db.get(Injury, injury_id)
+        if injury is None:
+            raise HTTPException(404, "Lesión no encontrada")
+        if injury.end_date is None:
+            injury.end_date = date.today()
+            db.flush()
+        return {"injury": _injury_dict(injury)}
+
+
+@router.delete("/v1/injuries/{injury_id}")
+def delete_injury(injury_id: UUID) -> dict[str, Any]:
+    with get_db() as db:
+        injury = db.get(Injury, injury_id)
+        if injury is None:
+            raise HTTPException(404, "Lesión no encontrada")
+        db.delete(injury)
+        db.flush()
+        return {"deleted": str(injury_id)}
 
 
 @router.get("/v1/ask/usage")

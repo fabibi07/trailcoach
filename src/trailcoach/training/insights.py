@@ -202,6 +202,45 @@ def inactivity_insight(last_activity: date | None, today: date) -> Insight | Non
     )
 
 
+def injury_insight(injuries: list[dict], today: date) -> Insight | None:
+    """Aviso por lesiones/molestias activas autoreportadas por el atleta.
+
+    El sistema no diagnostica: solo contextualiza lo declarado. La severidad
+    más alta activa define el nivel del aviso.
+    """
+    if not injuries:
+        return None
+    worst = max(injuries, key=lambda i: i["severity"])
+    days = (today - date.fromisoformat(str(worst["start_date"]))).days
+    zone = worst["zone"]
+    n = len(injuries)
+    extra = f" (y {n - 1} más)" if n > 1 else ""
+    if worst["severity"] >= 4:
+        return Insight(
+            "injury",
+            "alert",
+            f"Lesión activa: {zone}{extra}",
+            f"Reportaste {worst['kind']} en {zone} hace {days} días con severidad "
+            f"{worst['severity']}/5. No es momento de forzar: considera pausa o "
+            "actividad alternativa y evaluación profesional si persiste.",
+        )
+    if worst["severity"] >= 2:
+        return Insight(
+            "injury",
+            "warn",
+            f"Molestia activa: {zone}{extra}",
+            f"Llevas {days} días con {worst['kind']} en {zone} (severidad "
+            f"{worst['severity']}/5). Vigila que no empeore al cargar; si sube de "
+            "intensidad, corta la sesión.",
+        )
+    return Insight(
+        "injury",
+        "info",
+        f"Molestia leve: {zone}{extra}",
+        f"Molestia leve en {zone} desde hace {days} días. Anótalo si empeora.",
+    )
+
+
 def build_insights(
     *,
     today: date,

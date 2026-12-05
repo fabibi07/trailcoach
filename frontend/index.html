@@ -75,7 +75,7 @@
     .insight.alert { border-color:var(--danger); }
     .form-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:end; margin-bottom:.75rem; }
     .form-row label { display:flex; flex-direction:column; font-size:.8rem; color:var(--muted); gap:.2rem; }
-    input, textarea { background:#0f172a; color:var(--text); border:1px solid #334155; border-radius:.4rem; padding:.4rem .5rem; font:inherit; }
+    input, textarea, select { background:#0f172a; color:var(--text); border:1px solid #334155; border-radius:.4rem; padding:.4rem .5rem; font:inherit; }
     button.primary { background:var(--accent); color:white; border:none; border-radius:.4rem; padding:.45rem .9rem; cursor:pointer; }
     .big { font-size:2rem; font-weight:700; }
     .check.ok::before { content:'✔ '; color:var(--ok); }
@@ -110,6 +110,27 @@
         <h2>Estado del atleta</h2>
         <p class="help"><b>Readiness</b>: qué tan listo estás hoy (0-100) según HRV, sueño y forma; sobre 75 puedes hacer calidad, bajo 35 mejor descansar. <b>ACWR</b>: carga de esta semana vs tu promedio de 4 semanas; entre 0,8-1,3 es progresión segura, sobre 1,5 sube mucho el riesgo de lesión. <b>Monotonía</b>: qué tan parecida es la carga día a día; alta + strain alto = falta variación. <b>Fitness</b>: tu carga promedio de ~6 semanas. <b>Fatiga</b>: carga de ~7 días. <b>Forma</b> = fitness − fatiga.</p>
         <div id="athlete-state">Cargando...</div>
+      </div>
+      <div class="panel">
+        <h2>Lesiones y molestias</h2>
+        <p class="help">Registro <b>autoreportado</b>: tú declaras lo que sientes, el sistema no diagnostica. Las molestias activas aparecen en los avisos de "Qué significa hoy".</p>
+        <div class="form-row">
+          <label>Desde<input type="date" id="inj-date"></label>
+          <label>Zona<input type="text" id="inj-zone" list="inj-zones" placeholder="ej. rodilla derecha" style="width:130px"></label>
+          <label>Tipo<select id="inj-kind"><option value="molestia">molestia</option><option value="dolor">dolor</option><option value="lesion">lesión</option></select></label>
+          <label>Severidad<select id="inj-sev"><option value="1">1 leve</option><option value="2" selected>2</option><option value="3">3 moderada</option><option value="4">4 fuerte</option><option value="5">5 muy fuerte</option></select></label>
+          <label>Nota<input type="text" id="inj-notes" placeholder="opcional" style="width:140px"></label>
+          <button class="tab active" id="inj-add" style="padding:.35rem .8rem">Registrar</button>
+        </div>
+        <datalist id="inj-zones">
+          <option value="rodilla derecha"></option><option value="rodilla izquierda"></option>
+          <option value="tobillo derecho"></option><option value="tobillo izquierdo"></option>
+          <option value="gemelo derecho"></option><option value="gemelo izquierdo"></option>
+          <option value="planta del pie"></option><option value="cuádriceps"></option>
+          <option value="isquiotibiales"></option><option value="cadera"></option>
+          <option value="espalda baja"></option><option value="tibial (periostitis)"></option>
+        </datalist>
+        <div id="injuries-list">Cargando...</div>
       </div>
     </div>
     <div class="grid">
@@ -344,7 +365,63 @@ let pmcDataCache = null;
       renderWeeklyLoad();
       renderWeeklyVolume();
       renderThresholds();
+      renderInjuries();
     }
+
+    async function renderInjuries() {
+      const el = document.getElementById('injuries-list');
+      const data = await fetch('/v1/injuries').then(r => r.json());
+      const items = data.injuries || [];
+      if (!items.length) {
+        el.innerHTML = '<div class="muted" style="margin-top:.4rem">Sin molestias registradas. Si te lesionas o sientes algo, regístralo arriba.</div>';
+        return;
+      }
+      const sevColor = s => s >= 4 ? 'var(--danger)' : s >= 3 ? 'var(--warn)' : 'var(--muted)';
+      el.innerHTML = items.map(i => {
+        const activa = !i.end_date;
+        const dias = activa ? `${i.days_active} d activa` : `${i.start_date} → ${i.end_date}`;
+        return `<div class="activity" style="display:flex;align-items:center;gap:.6rem;cursor:default">
+          <span style="color:${sevColor(i.severity)};font-weight:700">${i.severity}/5</span>
+          <span style="flex:1"><b>${i.zone}</b> · ${i.kind} · ${dias}${i.notes ? ' · <span class="muted">' + i.notes + '</span>' : ''}</span>
+          ${activa ? `<button class="tab inj-resolve" data-id="${i.id}" style="padding:.2rem .6rem;font-size:.75rem">resuelta</button>` : '<span class="muted" style="font-size:.75rem">resuelta</span>'}
+        </div>`;
+      }).join('');
+      el.querySelectorAll('.inj-resolve').forEach(b => {
+        b.onclick = async () => {
+          await fetch(`/v1/injuries/${b.dataset.id}/resolve`, { method: 'PUT' });
+          renderInjuries();
+          loadDashboardInsights();
+        };
+      });
+    }
+
+    async function loadDashboardInsights() {
+      const state = await fetch('/v1/athlete-state').then(r => r.json());
+      renderInsights(state.insights || []);
+    }
+
+    document.getElementById('inj-add').onclick = async () => {
+      const zone = document.getElementById('inj-zone').value.trim();
+      const dt = document.getElementById('inj-date').value;
+      if (!zone || !dt) { alert('Completa al menos la fecha y la zona.'); return; }
+      const resp = await fetch('/v1/injuries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          start_date: dt,
+          zone,
+          kind: document.getElementById('inj-kind').value,
+          severity: parseInt(document.getElementById('inj-sev').value, 10),
+          notes: document.getElementById('inj-notes').value.trim() || null,
+        }),
+      });
+      if (!resp.ok) { alert('No se pudo registrar: ' + (await resp.text()).slice(0, 200)); return; }
+      document.getElementById('inj-zone').value = '';
+      document.getElementById('inj-notes').value = '';
+      renderInjuries();
+      loadDashboardInsights();
+    };
+    document.getElementById('inj-date').value = new Date().toISOString().slice(0, 10);
 
     function renderInsights(items) {
       const el = document.getElementById('insights');
