@@ -35,6 +35,7 @@
     .card.clickable { cursor:pointer; border:1px solid transparent; transition:border-color .15s, background .15s; }
     .card.clickable:hover { border-color:var(--accent); background:#0f172a; }
     .card.active-card { border-color:var(--accent); background:#0f172a; }
+    #card-detail { grid-column: 1 / -1; }
     .card .value { font-size:1.65rem; font-weight:700; }
     .card .label { font-size:.8rem; color:var(--muted); margin-top:.3rem; }
     .chart { width:100%; height:320px; }
@@ -593,8 +594,11 @@ let pmcDataCache = null;
       cardEl.classList.add('active-card');
       const chartKeys = { ctl: ['CTL (fitness)', '#22c55e', d => d.ctl], atl: ['ATL (fatiga)', '#ef4444', d => d.atl], tsb: ['TSB (forma)', '#3b82f6', d => d.tsb] };
       const withChart = chartKeys[k] && pmcDataCache;
+      // el detalle se inserta en la grilla justo despues de la tarjeta pinchada:
+      // abre en el lugar del clic, sin desplazar la pagina
+      cardEl.after(detail);
       detail.style.display = 'block';
-      detail.innerHTML = `<div class="insight info" style="margin-top:.75rem"><div class="t">${info[0]}</div><div class="m">${info[1]}</div>` +
+      detail.innerHTML = `<div class="insight info" style="margin:0"><div class="t">${info[0]}</div><div class="m">${info[1]}</div>` +
         (withChart ? `<div id="card-spark" style="height:170px;margin-top:.5rem"></div>` : '') + `</div>`;
       openCard = k;
       if (withChart) {
@@ -610,11 +614,6 @@ let pmcDataCache = null;
           series: [{ name: label, type: 'line', data: last90.map(pick), showSymbol: false, smooth: true, lineStyle: { color, width: 2 }, areaStyle: { color, opacity: 0.12 } }]
         }, true);
       }
-      setTimeout(() => {
-        const r = detail.getBoundingClientRect();
-        const visible = r.top >= 0 && r.bottom <= window.innerHeight;
-        if (!visible) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
     }
 
     async function renderPmc() {
