@@ -610,6 +610,11 @@ let pmcDataCache = null;
           series: [{ name: label, type: 'line', data: last90.map(pick), showSymbol: false, smooth: true, lineStyle: { color, width: 2 }, areaStyle: { color, opacity: 0.12 } }]
         }, true);
       }
+      setTimeout(() => {
+        const r = detail.getBoundingClientRect();
+        const visible = r.top >= 0 && r.bottom <= window.innerHeight;
+        if (!visible) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
     }
 
     async function renderPmc() {
