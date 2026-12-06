@@ -32,7 +32,7 @@ Pendiente (orden recomendado):
 - **B4**: refactor API — `_athlete()` en `api/views.py` y `db.query(Athlete).first()` en `api/main.py` asumen un solo atleta; resolver por contexto/permiso.
 - **B5**: vista resumen de entrenador (grilla con readiness/CTL/ACWR/alertas por atleta).
 - **B6**: worker central consumiendo `sync_job` con lock por atleta, backoff en 429/5xx.
-- **C1**: ciclo menstrual en recuperación (endpoint `get_menstrual_cycle_*`, consentimiento explícito).
+- ~~**C1**: ciclo menstrual~~ **HECHO** (commit posterior a B1): opt-in con `MENSTRUAL_TRACKING=true` en el `.env` de la instancia; el sync captura `/periodichealth-service/menstrualcycle/summary` a `cursor_json["menstrual_cycle"]`, athlete-state lo proyecta a hoy (`cycle`), el coach lo contextualiza y el dashboard muestra tarjeta. Fases: 1=menstrual, 2=folicular, 3=ovulatoria, 4=lútea. **Pendiente manual: pedir consentimiento a cada atleta antes de activarlo en su instancia.**
 - **C2**: importar carreras desde la planilla Excel de participantes (inconsistencias conocidas: nombres Bellota/M José, Wale/Ingrid Rojel, fechas seriales Excel, una fecha inválida `6/12/0206`, distancias mezcladas).
 - **C3**: `get_activity_workout` para adherencia a sesiones planificadas.
 - **C4**: postular al Garmin Developer Program (acción manual del usuario; Personal API key es zona gris para multiusuario hospedado).
