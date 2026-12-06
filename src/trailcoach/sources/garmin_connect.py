@@ -43,6 +43,7 @@ from trailcoach.sources.registry import SourceProviderRegistry
 DEFAULT_KEY_ENV = "GARMIN_PERSONAL_API_KEY"
 ACTIVITY_CURSOR = "last_start_time_utc"
 WELLNESS_CURSOR = "wellness_through"
+ZONES_CURSOR = "device_hr_zones"
 DAY_IN_PROGRESS = "day_in_progress"
 
 _WELLNESS_CAPABILITIES: list[tuple[str, str, str | None]] = [
@@ -392,6 +393,30 @@ class GarminConnectProvider(SourceProvider):
             return
         result.cursor[WELLNESS_CURSOR] = end.isoformat()
 
+    def _import_device_zones(
+        self, client: GarminConnectClient, result: ImportResult
+    ) -> None:
+        """Captura las zonas de FC configuradas en el dispositivo (1 llamada).
+
+        Se guardan en el cursor de la cuenta para que la estimación de
+        umbrales las use como semilla donde no hay evidencia. Un fallo aquí
+        no aborta la sincronización: es información complementaria.
+        """
+        try:
+            zones = client.heart_rate_zones()
+        except GarminAuthError:
+            raise
+        except GarminConnectError as exc:
+            # 404 = cuenta sin zonas expuestas; es complementario, no un error.
+            if exc.status != 404:
+                result.errors.append(f"zonas FC dispositivo: {exc}")
+            return
+        if zones:
+            result.cursor[ZONES_CURSOR] = {
+                "fetched_at": self._today().isoformat(),
+                "zones": zones,
+            }
+
     def _run(
         self,
         account: AthleteSourceAccount,
@@ -406,6 +431,7 @@ class GarminConnectProvider(SourceProvider):
             listed = self._list_activities(client, since)
             self._import_activities(account, client, activity_filter(listed), result)
             self._import_wellness(account, *wellness_range(listed), result)
+            self._import_device_zones(client, result)
         except GarminConnectError as exc:
             result.errors.append(str(exc))
         return result

@@ -17,6 +17,7 @@ from trailcoach.db.models import (
     ActivityInterval,
     ActivitySourceMetric,
     ActivityStreamSet,
+    AthleteSourceAccount,
     AthleteThreshold,
     ThresholdEstimate,
     WellnessDaily,
@@ -33,9 +34,10 @@ from trailcoach.training.threshold_estimation import (
     detect_lap_test,
     estimate,
     hr_summary,
+    zones_seed_values,
 )
 
-AUTO_SOURCES = ("derived", "device")
+AUTO_SOURCES = ("derived", "device", "device_settings")
 STALE_THRESHOLD_KINDS = ("ftp_pace_mps", "lthr_bpm")
 
 
@@ -224,6 +226,23 @@ def _arr(df: pl.DataFrame, col: str) -> np.ndarray:
     return cast(np.ndarray, df[col].cast(pl.Float64).fill_null(np.nan).to_numpy())
 
 
+def device_zone_seed(db: Session, athlete_id: UUID) -> dict[str, float]:
+    """Valores semilla desde las zonas FC del dispositivo capturadas en sync."""
+    account = (
+        db.query(AthleteSourceAccount)
+        .filter(
+            AthleteSourceAccount.athlete_id == athlete_id,
+            AthleteSourceAccount.source == "garmin_connect",
+        )
+        .first()
+    )
+    if account is None:
+        return {}
+    stored = (account.cursor_json or {}).get("device_hr_zones") or {}
+    zones = stored.get("zones") or []
+    return zones_seed_values(zones)
+
+
 def collect_threshold_inputs(
     db: Session, athlete_id: UUID
 ) -> tuple[list[ActivityEvidence], dict[date, float]]:
@@ -324,7 +343,10 @@ def estimate_and_apply(
     Es idempotente: reemplaza solo lo generado automáticamente (`AUTO_SOURCES`).
     Un umbral manual (u otro origen) gana desde su `valid_from` en adelante.
     """
-    result = estimate(*collect_threshold_inputs(db, athlete_id))
+    result = estimate(
+        *collect_threshold_inputs(db, athlete_id),
+        device_zone_values=device_zone_seed(db, athlete_id),
+    )
     summary = ThresholdApplySummary(result=result)
     manual_rows = (
         db.query(AthleteThreshold)

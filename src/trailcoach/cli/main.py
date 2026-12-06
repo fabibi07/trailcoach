@@ -446,8 +446,83 @@ def sync_daily(ctx: click.Context, athlete_id: str):
         to_date=None,
         no_wellness=False,
     )
+    expiry_warning = garmin_key_expiry_warning(athlete_id)
+    if expiry_warning:
+        click.echo(f"AVISO KEY GARMIN: {expiry_warning}", err=True)
     ctx.invoke(estimate_thresholds_cmd, athlete_id=athlete_id, apply_=True, stale_weeks=None)
     ctx.invoke(recalculate, athlete_id=athlete_id, from_date=None)
+
+
+def garmin_key_expiry_warning(athlete_id: UUID | str, warn_days: int = 14) -> str | None:
+    """Avisa si la Personal API key vence pronto o ya venció.
+
+    La fecha se guarda en `cursor_json["garmin_key_expires_at"]` de la cuenta
+    Garmin (la escribe el onboarding o `set-garmin-key-expiry`). Garmin no la
+    expone por API: se declara al crear la key.
+    """
+    try:
+        athlete_uuid = UUID(str(athlete_id))
+    except ValueError:
+        return None
+    db = SessionLocal()
+    try:
+        account = (
+            db.query(AthleteSourceAccount)
+            .filter(
+                AthleteSourceAccount.athlete_id == athlete_uuid,
+                AthleteSourceAccount.source == "garmin_connect",
+            )
+            .first()
+        )
+        if account is None:
+            return None
+        raw = (account.cursor_json or {}).get("garmin_key_expires_at")
+        if not raw:
+            return None
+        try:
+            expires = date.fromisoformat(str(raw)[:10])
+        except ValueError:
+            return None
+        days = (expires - date.today()).days
+        if days < 0:
+            return (
+                f"key vencida el {expires} — genera una nueva en Garmin Connect "
+                "y actualiza el archivo de entorno de la instancia"
+            )
+        if days <= warn_days:
+            return (
+                f"key vence en {days} dias ({expires}) — renuevala en Garmin Connect"
+            )
+        return None
+    finally:
+        db.close()
+
+
+@cli.command("set-garmin-key-expiry")
+@click.option("--athlete-id", required=True, help="UUID del atleta.")
+@click.option("--expires-at", required=True, help="Fecha de vencimiento ISO (AAAA-MM-DD).")
+def set_garmin_key_expiry(athlete_id: str, expires_at: str):
+    """Registra la fecha de vencimiento de la Personal API key del atleta."""
+    expires = date.fromisoformat(expires_at)
+    db = SessionLocal()
+    try:
+        account = (
+            db.query(AthleteSourceAccount)
+            .filter(
+                AthleteSourceAccount.athlete_id == UUID(athlete_id),
+                AthleteSourceAccount.source == "garmin_connect",
+            )
+            .first()
+        )
+        if account is None:
+            raise click.ClickException("cuenta garmin_connect no encontrada")
+        cursor = dict(account.cursor_json or {})
+        cursor["garmin_key_expires_at"] = expires.isoformat()
+        account.cursor_json = cursor
+        db.commit()
+        click.echo(f"vencimiento registrado: {expires.isoformat()}")
+    finally:
+        db.close()
 
 
 @cli.command("backfill-quality")

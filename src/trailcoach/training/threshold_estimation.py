@@ -70,9 +70,11 @@ UNITS = {
 # D1: orden de preferencia entre candidatos automáticos (los manuales siempre ganan).
 # Cada entrada es un `method` o un `source`. LTHR prefiere el dispositivo (D3);
 # FTP de potencia prefiere el derivado (E4); ritmo prefiere tramos a LTHR (D5, E1).
+# `device_settings` (zonas actuales vía API) va último: es la configuración vigente
+# aplicada retrospectivamente y solo se usa donde no hay evidencia del período.
 PREFERENCE = {
-    "hr_max_bpm": ["derived", "device"],
-    "lthr_bpm": ["device", "derived"],
+    "hr_max_bpm": ["derived", "device", "device_settings"],
+    "lthr_bpm": ["device", "derived", "device_settings"],
     "resting_hr_bpm": ["derived", "device"],
     "ftp_power_w": ["power_20min_x0.95_90d", "device"],
     "ftp_pace_mps": [
@@ -468,11 +470,46 @@ def _device_candidates(month: date, acts: list[ActivityEvidence]) -> list[Candid
     return out
 
 
+def zones_seed_values(zones_payload: list[dict[str, Any]]) -> dict[str, float]:
+    """Extrae valores semilla de umbrales desde zonas FC del dispositivo (API).
+
+    El payload es la lista de `/biometric-service/heartRateZones/v2`. Se
+    prefiere la configuración de RUNNING (la app es de carrera/trail) con
+    respaldo en DEFAULT. Devuelve claves `lthr_bpm` / `hr_max_bpm` cuando
+    tienen valores válidos.
+    """
+    if not zones_payload:
+        return {}
+    by_sport = {str(z.get("sport") or "").upper(): z for z in zones_payload}
+    chosen: dict[str, Any] | None = None
+    for sport in ("RUNNING", "DEFAULT"):
+        if sport in by_sport:
+            chosen = by_sport[sport]
+            break
+    if chosen is None:
+        chosen = zones_payload[0]
+    out: dict[str, float] = {}
+    lthr = chosen.get("lactateThresholdHeartRateUsed")
+    hr_max = chosen.get("maxHeartRateUsed")
+    if lthr and HR_MIN_VALID < float(lthr) <= HR_MAX_VALID:
+        out["lthr_bpm"] = float(lthr)
+    if hr_max and HR_MIN_VALID < float(hr_max) <= HR_MAX_VALID:
+        out["hr_max_bpm"] = float(hr_max)
+    return out
+
+
 def estimate(
     evidence: Iterable[ActivityEvidence],
     resting_hr_by_day: dict[date, float],
+    device_zone_values: dict[str, float] | None = None,
 ) -> EstimationResult:
-    """Candidatos mensuales y selección efectiva versionada (D1–D7)."""
+    """Candidatos mensuales y selección efectiva versionada (D1–D7).
+
+    `device_zone_values` son los umbrales vigentes en el dispositivo (zonas
+    FC vía API). Se usan solo como respaldo en meses sin ninguna otra
+    evidencia del período: la configuración actual aplicada retrospectivamente
+    es mejor aproximación que no tener umbral alguno.
+    """
     acts = sorted(evidence, key=lambda e: e.day)
     days = [e.day for e in acts] + list(resting_hr_by_day)
     result = EstimationResult()
@@ -529,6 +566,25 @@ def estimate(
                     {"n_days": len(rest), "min_bpm": min(rest)},
                 )
             )
+
+        if device_zone_values:
+            for kind in ("lthr_bpm", "hr_max_bpm"):
+                if device_zone_values.get(kind) and not any(c.kind == kind for c in cands):
+                    cands.append(
+                        Candidate(
+                            kind,
+                            month,
+                            device_zone_values[kind],
+                            "bpm",
+                            "device_settings_api",
+                            "device_settings",
+                            0.4,
+                            {
+                                "note": "configuracion vigente del dispositivo, "
+                                "sin evidencia del periodo"
+                            },
+                        )
+                    )
 
         lthr_pick = _pick([c for c in cands if c.kind == "lthr_bpm"], "lthr_bpm")
         if lthr_pick is not None:

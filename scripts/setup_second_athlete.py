@@ -406,8 +406,23 @@ def main() -> None:
             )
         )
 
+    # La Personal API key vence por defecto al año de creada; se registra
+    # hoy+365 como aproximación para que el sync avise antes de que expire.
+    key_expiry = (date.today() + timedelta(days=365)).isoformat()
     steps = [
         *ingest_steps,
+        (
+            [
+                "-m",
+                "trailcoach.cli.main",
+                "set-garmin-key-expiry",
+                "--athlete-id",
+                athlete_id,
+                "--expires-at",
+                key_expiry,
+            ],
+            "registro de vencimiento de key Garmin",
+        ),
         (
             [
                 "-m",

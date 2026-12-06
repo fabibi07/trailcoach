@@ -254,6 +254,17 @@ class GarminConnectClient:
                     return
                 raise
 
+    def heart_rate_zones(self) -> list[dict[str, Any]]:
+        """Zonas de FC configuradas en el dispositivo, por deporte.
+
+        Devuelve la lista de `/biometric-service/heartRateZones/v2` con un
+        item por deporte (DEFAULT/RUNNING/SWIMMING/...): FC máx, LTHR, FC de
+        reposo configurada y pisos de zona. Son los mismos valores expuestos
+        en el `Settings.fit` del reloj (verificado contra hardware FR955).
+        """
+        data = self.get_json("/biometric-service/heartRateZones/v2")
+        return list(data) if isinstance(data, list) else []
+
 
 def extract_fit(content: bytes) -> bytes:
     """Extrae el primer `.fit` de un ZIP; si ya es un FIT lo devuelve tal cual."""
