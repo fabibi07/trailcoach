@@ -22,6 +22,7 @@ from trailcoach.db.models import (
     ActivityStreamChannel,
     ActivityStreamSet,
     Athlete,
+    AthleteSourceAccount,
     AthleteThreshold,
     DailyLoad,
     DedupeReview,
@@ -404,6 +405,50 @@ def athlete_state():
         return athlete_state_data(db, athlete)
 
 
+CYCLE_PHASE_ES = {1: "menstrual", 2: "folicular", 3: "ovulatoria", 4: "lutea"}
+
+
+def menstrual_cycle_state(db, athlete: Athlete, today: date) -> dict | None:
+    """Estado del ciclo menstrual proyectado a hoy desde el ultimo snapshot.
+
+    El sync guarda el resumen en cursor_json["menstrual_cycle"] (opt-in).
+    Como el sync es diario, la proyeccion lineal solo cubre dias sin sync.
+    """
+    account = (
+        db.query(AthleteSourceAccount)
+        .filter(
+            AthleteSourceAccount.athlete_id == athlete.id,
+            AthleteSourceAccount.source == "garmin_connect",
+        )
+        .first()
+    )
+    if account is None:
+        return None
+    stored = (account.cursor_json or {}).get("menstrual_cycle") or {}
+    summary = stored.get("summary")
+    fetched = stored.get("fetched_at")
+    if not summary or not fetched:
+        return None
+    try:
+        fetched_date = date.fromisoformat(str(fetched)[:10])
+    except ValueError:
+        return None
+    drift = max(0, (today - fetched_date).days)
+    phase = summary.get("currentPhase")
+    day_in_cycle = (summary.get("dayInCycle") or 0) + drift
+    days_next = summary.get("daysUntilNextPhase")
+    if days_next is not None:
+        days_next = max(0, days_next - drift)
+    return {
+        "phase": CYCLE_PHASE_ES.get(phase, f"fase {phase}"),
+        "day_in_cycle": day_in_cycle,
+        "days_until_next_phase": days_next,
+        "period_length_d": summary.get("periodLength"),
+        "predicted_cycle_length_d": summary.get("predictedCycleLength"),
+        "as_of": fetched_date.isoformat(),
+    }
+
+
 def athlete_state_data(db, athlete: Athlete) -> dict:
     """Estado del atleta calculado (base del dashboard y del Coach IA)."""
     today = date.today()
@@ -554,6 +599,7 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
             "display_name": athlete.display_name,
             "sex": athlete.sex,
         },
+        "cycle": menstrual_cycle_state(db, athlete, today),
         "fitness": {"ctl": pmc.ctl, "label": "fitness"} if pmc else None,
         "fatigue": {"atl": pmc.atl, "label": "fatigue"} if pmc else None,
         "form": {

@@ -254,6 +254,13 @@ class GarminConnectClient:
                     return
                 raise
 
+    def menstrual_cycle_summary(self, day: date) -> dict[str, Any] | None:
+        """Resumen del ciclo menstrual a una fecha (204 -> None si no hay tracking)."""
+        data = self.get_json(
+            f"/periodichealth-service/menstrualcycle/summary/{day.isoformat()}"
+        )
+        return dict(data) if isinstance(data, dict) else None
+
     def heart_rate_zones(self) -> list[dict[str, Any]]:
         """Zonas de FC configuradas en el dispositivo, por deporte.
 

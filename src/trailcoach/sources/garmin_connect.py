@@ -417,6 +417,32 @@ class GarminConnectProvider(SourceProvider):
                 "zones": zones,
             }
 
+    def _import_menstrual_cycle(
+        self, client: GarminConnectClient, result: ImportResult
+    ) -> None:
+        """Captura el resumen actual del ciclo menstrual (opt-in, best-effort).
+
+        Solo se consulta si la atleta lo habilito explicitamente en su
+        instancia (MENSTRUAL_TRACKING). 204 = sin tracking en Garmin.
+        """
+        from trailcoach.core.config import settings
+
+        if not settings.menstrual_tracking:
+            return
+        try:
+            summary = client.menstrual_cycle_summary(self._today())
+        except GarminAuthError:
+            raise
+        except GarminConnectError as exc:
+            if exc.status not in (404, 500):
+                result.errors.append(f"ciclo menstrual: {exc}")
+            return
+        if summary:
+            result.cursor["menstrual_cycle"] = {
+                "fetched_at": self._today().isoformat(),
+                "summary": summary,
+            }
+
     def _run(
         self,
         account: AthleteSourceAccount,
@@ -432,6 +458,7 @@ class GarminConnectProvider(SourceProvider):
             self._import_activities(account, client, activity_filter(listed), result)
             self._import_wellness(account, *wellness_range(listed), result)
             self._import_device_zones(client, result)
+            self._import_menstrual_cycle(client, result)
         except GarminConnectError as exc:
             result.errors.append(str(exc))
         return result

@@ -14,7 +14,11 @@ SYSTEM_PROMPT = (
     "español, de forma breve y accionable, usando solo el Estado del Atleta entregado "
     "(cargas CTL/ATL/TSB, recuperación, intensidad, umbrales, mejores marcas y carrera "
     "objetivo). No tienes acceso a archivos FIT ni streams. Si faltan datos, dilo y sugiere "
-    "qué registrar. No des diagnósticos médicos."
+    "qué registrar. No des diagnósticos médicos. Si el estado incluye ciclo menstrual "
+    "(cycle), tenlo en cuenta: en fase lutea es fisiologicamente normal una FC en reposo "
+    "algo mayor y una HRV algo menor; no lo "
+    "interpretes como mala recuperacion ni sobreentrenamiento. Nunca menciones el ciclo "
+    "si el usuario no pregunta por ello, solo usalo para contextualizar."
 )
 
 
@@ -86,6 +90,7 @@ def _compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "acwr",
         "foster",
         "readiness",
+        "cycle",
         "last_7d",
         "last_28d",
         "intensity_last_4_weeks",

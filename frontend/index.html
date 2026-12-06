@@ -554,6 +554,17 @@ let pmcDataCache = null;
         <div class="muted" style="font-size:.72rem; margin-top:.3rem">Pesos: HRV 45 %, sueño 30 %, forma 25 % (se reparten si falta algún dato)</div></div>`;
     }
 
+    function renderCycleCard(cycle) {
+      if (!cycle) return '';
+      const partes = [`día ${cycle.day_in_cycle}`];
+      if (cycle.days_until_next_phase != null) partes.push(`cambia en ${cycle.days_until_next_phase} d`);
+      if (cycle.predicted_cycle_length_d) partes.push(`ciclo ~${cycle.predicted_cycle_length_d} d`);
+      return `<div class="card">
+            <div class="value" style="font-size:1.3rem">${cycle.phase || '-'}</div>
+            <div class="label">Ciclo menstrual<br><span class="muted">${partes.join(' · ')}</span></div>
+          </div>`;
+    }
+
     function renderAthleteState(s) {
       const thresholds = s.thresholds_active || {};
       const ftpPace = thresholds.ftp_pace_mps ? fmtPace(16.6666667 / thresholds.ftp_pace_mps.value) : '-';
@@ -570,6 +581,7 @@ let pmcDataCache = null;
             <div class="label">Readiness (0-100)<br><span class="tag ${readyTag}">${READY_ES[s.readiness?.label] || '-'}</span></div>
           </div>
           ${renderReadinessComponents(s.readiness?.components)}
+          ${renderCycleCard(s.cycle)}
           <div class="card">
             <div class="value">${fmt(s.acwr?.value, 2)}</div>
             <div class="label">ACWR semana/mes<br><span class="tag ${acwrTag}">${ACWR_ES[s.acwr?.zone || 'unknown']}</span></div>

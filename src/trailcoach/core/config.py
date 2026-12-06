@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
 
+    # Ciclo menstrual: dato de salud sensible, solo se ingiere con
+    # consentimiento explicito de la atleta (opt-in por instancia).
+    menstrual_tracking: bool = Field(default=False, alias="MENSTRUAL_TRACKING")
+
     # Modo solo-lectura para compartir el dashboard: bloquea escrituras en la API
     read_only: bool = Field(default=False, alias="READ_ONLY")
 
