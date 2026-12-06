@@ -134,6 +134,11 @@ def _parse_gmt(value: Any) -> datetime | None:
         return None
 
 
+def _wall_clock_naive(value: datetime | None) -> datetime | None:
+    """Compara horas de reloj sin mezclar datetimes naive/aware."""
+    return value.replace(tzinfo=None) if value is not None else None
+
+
 class WellnessMapper:
     """Convierte respuestas JSON de bienestar en filas canónicas (función pura)."""
 
@@ -337,8 +342,8 @@ class GarminConnectProvider(SourceProvider):
                 doc, account.athlete_id, sa_id, account_id=account.id
             )
             activity = self.parser.build_activity(doc, account.athlete_id)
-            listed_local = _parse_gmt(item.get("startTimeLocal"))
-            fit_local = doc.start_time_local
+            listed_local = _wall_clock_naive(_parse_gmt(item.get("startTimeLocal")))
+            fit_local = _wall_clock_naive(doc.start_time_local)
             if (
                 listed_local is not None
                 and fit_local is not None

@@ -350,6 +350,21 @@ def test_initial_import_activities_wellness_and_raw(db, account, fake):
     assert account.cursor_json["wellness_through"] == TODAY.isoformat()
 
 
+def test_initial_import_activity_without_utc_offset_does_not_crash(db, account):
+    """Algunos FIT no traen offset; la comparación de hora local no debe romper el lote."""
+    fake_without_offset = FakeGarmin()
+    fake_without_offset.add_activity(
+        1003,
+        SyntheticActivity(start=START, utc_offset_s=None, serial_number=123456),
+    )
+    fake_without_offset.days = [date(2024, 3, 10)]
+
+    summary = IngestionOrchestrator(db).run(account, make_provider(fake_without_offset))
+
+    assert summary.errors == []
+    assert summary.created == 1 and summary.failed == 0
+
+
 def test_second_run_reimports_without_duplicating_wellness(db, account, fake):
     IngestionOrchestrator(db).run(account, make_provider(fake))
     n_wellness = db.query(WellnessDaily).count()
