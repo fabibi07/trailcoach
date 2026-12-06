@@ -1,0 +1,44 @@
+# TrailCoach — guía para agentes
+
+## Verificación
+
+- Tests: `.venv\Scripts\python.exe -m pytest tests/ -q` (199+ al 2026-12-06)
+- Lint: `.venv\Scripts\python.exe -m ruff check src tests scripts`
+- Tipos: `.venv\Scripts\python.exe -m mypy src\trailcoach`
+- Migraciones: `.venv\Scripts\python.exe -m alembic upgrade head` (requiere env `DATABASE_URL`, `SQLITE_PATH`, `USE_SQLITE=true`); SQLite exige batch mode para ALTER de constraints.
+- `logs/` está ignorado en git: scripts de diagnóstico van ahí, nunca se commitean.
+
+## Instancias activas (rama `devin/p0-architecture`)
+
+| Atleta | Puerto | BD | Athlete ID |
+|---|---|---|---|
+| Fabian | 8000 | data/trailcoach.db | (ver BD) |
+| Esteban | 8001 | data/trailcoach_esteban.db | 0d95259a-65fd-43b4-9bb9-60d167bc34e6 |
+| Ale | 8002 | data/trailcoach_ale.db | dd0bd74e-1c3b-4cb8-bad7-bb3f0d9bafad |
+
+- Onboarding nuevo atleta: `scripts/setup_second_athlete.py` (registra vencimiento de key automáticamente, hoy+365).
+- Sync diario: `scripts/sync_<slug>.bat` (tareas programadas 22:00/22:15/22:30).
+- Las keys Garmin están solo en `data/trailcoach_<slug>.env` — nunca copiarlas ni imprimirlas. Ojo: los valores pueden venir entre comillas dobles en el archivo.
+
+## Estado de la migración multiusuario (al 2026-12-06)
+
+Completado:
+- **Fase A**: seeding de umbrales desde zonas FC del dispositivo vía API (`/biometric-service/heartRateZones/v2`, capturado en cada sync a `cursor_json["device_hr_zones"]`); fallback `device_settings` en estimación; tracking de vencimiento de keys (`set-garmin-key-expiry`, aviso en sync-daily 14 días antes). Ale pasó de 197 actividades sin carga a 1.
+- **Fase B1**: modelos `User`, `CoachAthleteAccess`, `SyncJob` + columnas `athlete.user_id/status/onboarding_status` (migración `b1a2c3d4e5f6` aplicada a las 3 BD).
+
+Pendiente (orden recomendado):
+- **B2**: consolidar las 3 BD SQLite en una central preservando UUIDs; raw/processed a carpetas por `athlete_id`. Prerequisito de todo lo demás.
+- **B3**: login Google OIDC (Authlib), sesiones firmadas, autorización por endpoint. Hoy NO hay auth: no exponer la app fuera de localhost/tailnet.
+- **B4**: refactor API — `_athlete()` en `api/views.py` y `db.query(Athlete).first()` en `api/main.py` asumen un solo atleta; resolver por contexto/permiso.
+- **B5**: vista resumen de entrenador (grilla con readiness/CTL/ACWR/alertas por atleta).
+- **B6**: worker central consumiendo `sync_job` con lock por atleta, backoff en 429/5xx.
+- **C1**: ciclo menstrual en recuperación (endpoint `get_menstrual_cycle_*`, consentimiento explícito).
+- **C2**: importar carreras desde la planilla Excel de participantes (inconsistencias conocidas: nombres Bellota/M José, Wale/Ingrid Rojel, fechas seriales Excel, una fecha inválida `6/12/0206`, distancias mezcladas).
+- **C3**: `get_activity_workout` para adherencia a sesiones planificadas.
+- **C4**: postular al Garmin Developer Program (acción manual del usuario; Personal API key es zona gris para multiusuario hospedado).
+
+## Decisiones de diseño vigentes
+
+- Umbrales: preferencia `device` > `derived` > `device_settings` para LTHR; los manuales siempre ganan. `device_settings` es la config vigente del reloj aplicada retrospectivamente, confianza 0.4, solo donde no hay evidencia del período.
+- La API Personal de Garmin entrega exactamente lo mismo que el Settings.fit físico (validado byte a byte); no hace falta conectar relojes.
+- Tailscale Funnel puede quedar activo en `:8443` para validaciones remotas temporales — apagar con `tailscale funnel --https=8443 off` (la app no tiene auth todavía).
