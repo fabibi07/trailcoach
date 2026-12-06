@@ -4,14 +4,15 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Annotated, cast
 from uuid import UUID
 
 import polars as pl
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 from trailcoach.api.views import router as views_router
 from trailcoach.core.config import settings
@@ -86,14 +87,16 @@ def _get_db():
         db.close()
 
 
+DbSession = Annotated[Session, Depends(_get_db)]
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
 @app.get("/v1/athlete")
-def get_athlete():
-    db = next(_get_db())
+def get_athlete(db: DbSession):
     athlete = db.query(Athlete).first()
     if not athlete:
         raise HTTPException(404, "No athlete configured")
@@ -107,8 +110,12 @@ def get_athlete():
 
 
 @app.get("/v1/activities")
-def list_activities(from_date: date | None = None, to_date: date | None = None, limit: int = 50):
-    db = next(_get_db())
+def list_activities(
+    db: DbSession,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int = 50,
+):
     q = db.query(Activity)
     if from_date:
         q = q.filter(activity_day() >= from_date)
@@ -131,9 +138,8 @@ def list_activities(from_date: date | None = None, to_date: date | None = None, 
 
 
 @app.get("/v1/dedupe/reviews")
-def list_dedupe_reviews(status: str = "pending", limit: int = 50):
+def list_dedupe_reviews(db: DbSession, status: str = "pending", limit: int = 50):
     """Lista revisiones de deduplicación sin exponer contenido RAW."""
-    db = next(_get_db())
     rows = (
         db.query(DedupeReview, SourceActivity)
         .join(SourceActivity, SourceActivity.id == DedupeReview.source_activity_id)
@@ -166,8 +172,7 @@ def list_dedupe_reviews(status: str = "pending", limit: int = 50):
 
 
 @app.get("/v1/activities/{activity_id}")
-def get_activity(activity_id: UUID):
-    db = next(_get_db())
+def get_activity(activity_id: UUID, db: DbSession):
     a = db.query(Activity).filter(Activity.id == activity_id).first()
     if not a:
         raise HTTPException(404, "Activity not found")
@@ -253,6 +258,7 @@ def _pace_min_km(s: pl.Series) -> pl.Series:
 @app.get("/v1/activities/{activity_id}/timeseries")
 def get_timeseries(
     activity_id: UUID,
+    db: DbSession,
     channels: str | None = None,
     max_points: int = Query(default=2000, ge=10, le=20000),
 ):
@@ -260,7 +266,6 @@ def get_timeseries(
     from trailcoach.core.config import settings
     from trailcoach.training.grade import add_grade_to_dataframe, grade_adjusted_speed
 
-    db = next(_get_db())
     stream_set = (
         db.query(ActivityStreamSet).filter(ActivityStreamSet.activity_id == activity_id).first()
     )
@@ -309,9 +314,8 @@ def get_timeseries(
 
 
 @app.get("/v1/weekly-volume")
-def weekly_volume(weeks: int = 12):
+def weekly_volume(db: DbSession, weeks: int = 12):
     """Aggregated weekly volume for charts."""
-    db = next(_get_db())
     today = date.today()
     start = datetime.combine(today - timedelta(weeks=weeks), datetime.min.time())
     activities = (
@@ -349,9 +353,12 @@ def weekly_volume(weeks: int = 12):
 
 
 @app.get("/v1/pmc")
-def get_pmc(from_date: date | None = None, to_date: date | None = None):
+def get_pmc(
+    db: DbSession,
+    from_date: date | None = None,
+    to_date: date | None = None,
+):
     """Performance Management Chart data (CTL/ATL/TSB)."""
-    db = next(_get_db())
     q = db.query(TrainingMetricDaily).order_by(TrainingMetricDaily.date)
     if from_date:
         q = q.filter(TrainingMetricDaily.date >= from_date)
@@ -575,9 +582,8 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
 
 
 @app.get("/v1/athlete-thresholds")
-def list_thresholds():
+def list_thresholds(db: DbSession):
     """Return the versioned threshold history for the configured athlete."""
-    db = next(_get_db())
     athlete = db.query(Athlete).first()
     if not athlete:
         raise HTTPException(404, "No athlete configured")
@@ -601,12 +607,11 @@ def list_thresholds():
 
 
 @app.get("/v1/weekly-load")
-def weekly_load(weeks: int = 12):
+def weekly_load(db: DbSession, weeks: int = 12):
     """Aggregated weekly load/volume from DailyLoad for charts."""
     from collections import defaultdict
     from typing import Any
 
-    db = next(_get_db())
     athlete = db.query(Athlete).first()
     if not athlete:
         raise HTTPException(404, "No athlete configured")

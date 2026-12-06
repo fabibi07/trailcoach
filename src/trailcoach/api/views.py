@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,8 @@ INTENSITY_SPORTS = {"running", "trail_running", "hiking", "walking", "cycling"}
 TRAIL_SPORTS = {"trail_running", "hiking", "running"}
 ROAD_SUBSPORTS = {None, "generic", "track", "road", "street"}
 
-_stream_cache: dict[str, dict[str, np.ndarray]] = {}
+_STREAM_CACHE_MAX_ENTRIES = 64
+_stream_cache: OrderedDict[str, dict[str, np.ndarray]] = OrderedDict()
 
 
 def _athlete(db: Session) -> Athlete:
@@ -54,6 +56,7 @@ def _athlete(db: Session) -> Athlete:
 def _streams(ss: ActivityStreamSet, cols: tuple[str, ...]) -> dict[str, np.ndarray] | None:
     key = f"{ss.sha256}:{','.join(cols)}"
     if key in _stream_cache:
+        _stream_cache.move_to_end(key)
         return _stream_cache[key]
     path = settings.processed_root_path / ss.storage_path
     if not path.exists():
@@ -65,6 +68,8 @@ def _streams(ss: ActivityStreamSet, cols: tuple[str, ...]) -> dict[str, np.ndarr
     df = pl.read_parquet(path, columns=present)
     out = {c: df[c].cast(pl.Float64).to_numpy() for c in present}
     _stream_cache[key] = out
+    while len(_stream_cache) > _STREAM_CACHE_MAX_ENTRIES:
+        _stream_cache.popitem(last=False)
     return out
 
 

@@ -69,8 +69,115 @@ def monthly_usage(path: Path = USAGE_LOG, month: str | None = None) -> dict[str,
     return out
 
 
+def _compact_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Reduce el estado enviado al LLM sin perder las señales de entrenamiento clave.
+
+    El plan de carrera completo y las series de recuperación crudas multiplicaban el
+    prompt por varios miles de tokens. Aquí conservamos el resumen accionable y solo
+    las próximas semanas, lo que reduce coste y latencia.
+    """
+    base_keys = (
+        "as_of",
+        "athlete",
+        "fitness",
+        "fatigue",
+        "form",
+        "ramp_rate_7d",
+        "acwr",
+        "foster",
+        "readiness",
+        "last_7d",
+        "last_28d",
+        "intensity_last_4_weeks",
+    )
+    out: dict[str, Any] = {k: context[k] for k in base_keys if k in context}
+
+    insights = context.get("insights") or []
+    out["insights"] = [
+        {
+            "level": i.get("level"),
+            "title": str(i.get("title", ""))[:120],
+            "message": str(i.get("message", ""))[:260],
+        }
+        for i in insights[:6]
+    ]
+
+    injuries = context.get("injuries") or []
+    out["injuries"] = [
+        {
+            k: injury.get(k)
+            for k in ("start_date", "end_date", "zone", "kind", "severity", "days_active")
+            if injury.get(k) is not None
+        }
+        for injury in injuries[:4]
+    ]
+
+    thresholds = context.get("thresholds_active") or {}
+    out["thresholds_active"] = {
+        k: (v.get("value") if isinstance(v, dict) else v) for k, v in thresholds.items()
+    }
+
+    race = context.get("race_goal")
+    if isinstance(race, dict):
+        compact_race: dict[str, Any] = {"goal": race.get("goal")}
+        plan = race.get("plan")
+        if isinstance(plan, dict):
+            plan_keys = (
+                "days_left",
+                "weeks_left",
+                "taper_start",
+                "phase",
+                "advice",
+                "estimated_time_h",
+                "predicted_time",
+                "ctl",
+                "tsb",
+                "race_day_tsb_target",
+                "longest_km_28d",
+                "checks",
+            )
+            compact_plan = {k: plan[k] for k in plan_keys if k in plan}
+            targets = plan.get("weekly_targets") or []
+            compact_plan["weekly_targets_next4"] = [
+                {
+                    k: row.get(k)
+                    for k in (
+                        "week_start",
+                        "week_end",
+                        "km_target",
+                        "ascent_target_m",
+                        "phase",
+                        "is_race_week",
+                    )
+                    if row.get(k) is not None
+                }
+                for row in targets[:4]
+            ]
+            if float(plan.get("days_left") or 999) <= 21:
+                compact_plan["taper_checklist"] = plan.get("taper_checklist")
+            compact_race["plan"] = compact_plan
+        out["race_goal"] = compact_race
+
+    recovery_keys = (
+        "date",
+        "resting_hr",
+        "hrv_ms",
+        "hrv_status",
+        "sleep_score",
+        "sleep_h",
+        "body_battery_max",
+        "stress_avg",
+    )
+    recovery = context.get("recovery_last_14d") or []
+    out["recovery_last_14d"] = [
+        {k: row.get(k) for k in recovery_keys if row.get(k) is not None} for row in recovery
+    ]
+    return out
+
+
 def build_prompt(question: str, context: dict[str, Any]) -> str:
-    ctx = json.dumps(context, indent=1, default=str, ensure_ascii=False)
+    compact = _compact_context(context)
+    ctx = json.dumps(compact, separators=(",", ":"), default=str, ensure_ascii=False)
     return f"Estado del Atleta ({context.get('as_of')}):\n{ctx}\n\nPregunta: {question}"
 
 
@@ -144,7 +251,7 @@ def ask(question: str, context: dict[str, Any]) -> dict[str, Any]:
         model = settings.ai_model or "claude-sonnet-4-5"
     elif provider == "gemini":
         secret = settings.gemini_api_key
-        model = settings.ai_model or "gemini-flash-latest"
+        model = settings.ai_model or "gemini-flash-lite-latest"
     else:
         secret = settings.openai_api_key
         model = settings.ai_model or "gpt-4.1-mini"

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:,">
   <title>TrailCoach</title>
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
   <style>
@@ -40,7 +41,7 @@
     .card.clickable { cursor:pointer; border:1px solid transparent; transition:border-color .15s, background .15s; }
     .card.clickable:hover { border-color:var(--accent); background:#0f172a; }
     .card.active-card { border-color:var(--accent); background:#0f172a; }
-    #card-detail { grid-column: 1 / -1; }
+    #card-detail, .inline-card-detail { grid-column: 1 / -1; }
     .card .value { font-size:1.65rem; font-weight:700; }
     .card .label { font-size:.8rem; color:var(--muted); margin-top:.3rem; }
     .chart { width:100%; height:320px; }
@@ -348,6 +349,18 @@
     }
     function fmtDate(iso) { return iso ? new Date(iso).toLocaleDateString('es-CL') : '-'; }
 
+    async function fetchJson(url, options) {
+      const resp = await fetch(url, options);
+      const text = await resp.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) {}
+      if (!resp.ok) {
+        const detail = typeof data?.detail === 'string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : text.slice(0, 160);
+        throw new Error(`${resp.status}${detail ? ' — ' + detail : ''}`);
+      }
+      return data;
+    }
+
     const TSB_LABELS = { 'very high': 'Muy descansado', 'high': 'Fresco', 'neutral': 'Equilibrio', 'low': 'Bloque de carga', 'very low': 'Sobrecarga', 'unknown': '-' };
     const tsbClass = (label) => {
       if (label === 'very high') return 'tag-blue';
@@ -386,8 +399,24 @@
         if (!target) return;
         target.classList.add('active');
         window.dispatchEvent(new Event('resize'));
+        loadTab(btn.dataset.tab);
       });
     });
+
+    const tabLoaders = {
+      dashboard: loadDashboard,
+      activity: () => { loadActivities(); loadDedupeReviews(); },
+      recovery: loadRecovery,
+      race: loadRace,
+      best: loadBest,
+      coach: () => {},
+    };
+    const tabsRequested = new Set();
+    function loadTab(name) {
+      if (!name || tabsRequested.has(name)) return;
+      tabsRequested.add(name);
+      tabLoaders[name]?.();
+    }
 
     // --- Dashboard ---
     let pmcChart, weeklyLoadChart, weeklyVolChart, thresholdsChart;
@@ -395,14 +424,56 @@ let pmcDataCache = null;
     let profileCharts = [];
 
     async function loadDashboard() {
-      const state = await fetch('/v1/athlete-state').then(r => r.json());
+      const state = await fetchJson('/v1/athlete-state');
       renderAthleteState(state);
       renderInsights(state.insights || []);
-      renderPmc();
-      renderWeeklyLoad();
-      renderWeeklyVolume();
-      renderThresholds();
-      renderInjuries();
+      await Promise.allSettled([
+        renderPmc(),
+        renderWeeklyLoad(),
+        renderWeeklyVolume(),
+        renderThresholds(),
+        renderInjuries(),
+      ]);
+      scheduleDeferredDashboardPanels();
+    }
+
+    let deferredDashboardStarted = false;
+    function scheduleDeferredDashboardPanels() {
+      const loaders = [renderIntensity, renderLoadComparison, renderTrainingEffect, renderSegmentRepeats];
+      const run = async () => {
+        if (deferredDashboardStarted) return;
+        deferredDashboardStarted = true;
+        for (const load of loaders) await load().catch(() => {});
+      };
+      const targets = ['intensity', 'load-comparison', 'training-effect', 'segment-repeats']
+        .map(id => document.getElementById(id)?.closest('.panel'))
+        .filter(Boolean);
+      if (!('IntersectionObserver' in window) || !targets.length) {
+        setTimeout(run, 2000);
+        return;
+      }
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          observer.disconnect();
+          window.removeEventListener('scroll', maybeRun);
+          run();
+        }
+      }, { rootMargin: '400px 0px' });
+      const maybeRun = () => {
+        if (deferredDashboardStarted) return;
+        const nearViewport = targets.some(target => {
+          const rect = target.getBoundingClientRect();
+          return rect.height > 0 && rect.top < window.innerHeight + 400 && rect.bottom > -400;
+        });
+        if (nearViewport) {
+          observer.disconnect();
+          window.removeEventListener('scroll', maybeRun);
+          run();
+        }
+      };
+      targets.forEach(target => observer.observe(target));
+      window.addEventListener('scroll', maybeRun, { passive: true });
+      setTimeout(maybeRun, 300);
     }
 
     async function renderInjuries() {
@@ -838,19 +909,54 @@ let pmcDataCache = null;
       el.innerHTML = items.length ? items.map(i => `<div class="insight ${i.level}"><div class="t">${i.title}</div><div class="m">${i.message}</div></div>`).join('') : empty;
     }
 
+    function toggleSimpleCardDetail(key, cardEl, title, body) {
+      const grid = cardEl.closest('.cards');
+      if (!grid) return;
+      let detail = grid.querySelector(':scope > .inline-card-detail');
+      if (!detail) {
+        detail = document.createElement('div');
+        detail.className = 'inline-card-detail';
+        detail.style.display = 'none';
+        grid.appendChild(detail);
+      }
+      if (detail.dataset.openKey === key && detail.style.display !== 'none') {
+        detail.style.display = 'none';
+        detail.dataset.openKey = '';
+        cardEl.classList.remove('active-card');
+        return;
+      }
+      grid.querySelectorAll('.active-card').forEach(x => x.classList.remove('active-card'));
+      cardEl.classList.add('active-card');
+      detail.innerHTML = `<div class="insight info" style="margin:0"><div class="t">${title}</div><div class="m">${body}</div></div>`;
+      cardEl.insertAdjacentElement('afterend', detail);
+      detail.style.display = 'block';
+      detail.dataset.openKey = key;
+    }
+
+    function bindSimpleCards(selector, details) {
+      document.querySelectorAll(selector).forEach((cardEl, i) => {
+        const item = details[i];
+        if (!item) return;
+        cardEl.classList.add('clickable');
+        cardEl.title = 'Clic para ver la explicación completa';
+        cardEl.onclick = () => toggleSimpleCardDetail(`${selector}-${i}`, cardEl, item[0], item[1]);
+      });
+    }
+
     async function loadRecovery() {
       const { series, insights } = await fetch('/v1/recovery?days=90').then(r => r.json());
       renderInsightsInto('recovery-insights', insights, '<span class="muted">Sin avisos: tus datos de recuperación están en rango o no hay datos de los últimos 2 días.</span>');
       const last = series[series.length - 1] || {};
-      const card = (t, v, sub) => `<div class="card"><div class="muted">${t}</div><div class="value">${v}</div><div class="muted">${sub}</div></div>`;
-      document.getElementById('recovery-cards').innerHTML = last.date ? [
-        card('HRV anoche', `${fmtInt(last.hrv_ms)} ms`, `normal ${fmtInt(last.hrv_baseline_low_ms)}-${fmtInt(last.hrv_baseline_high_ms)} ms`),
-        card('FC en reposo', `${fmtInt(last.resting_hr)} ppm`, fmtDate(last.date)),
-        card('Sueño', `${fmt(last.sleep_h, 1)} h`, `puntaje ${last.sleep_score ?? '-'}`),
-        card('Body Battery máx', fmtInt(last.body_battery_max), `mín ${fmtInt(last.body_battery_min)}`),
-        card('Estrés diario', fmtInt(last.stress_avg), last.stress_avg == null ? 'sin dato' : last.stress_avg <= 25 ? 'bajo, bien' : last.stress_avg <= 50 ? 'moderado' : 'alto'),
-        card('Respiración nocturna', last.respiration_sleep_brpm == null ? '-' : `${fmt(last.respiration_sleep_brpm, 1)} resp/min`, fmtDate(last.date)),
-      ].join('') : '';
+      const recoveryCards = last.date ? [
+        ['HRV anoche', `${fmtInt(last.hrv_ms)} ms`, `normal ${fmtInt(last.hrv_baseline_low_ms)}-${fmtInt(last.hrv_baseline_high_ms)} ms`, `La HRV mide la variación entre latidos durante el sueño. <b>Tu valor: ${fmtInt(last.hrv_ms)} ms</b>, contra tu rango habitual de ${fmtInt(last.hrv_baseline_low_ms)}-${fmtInt(last.hrv_baseline_high_ms)} ms. Dentro o sobre el rango suele indicar buena recuperación; varios días bajo el rango sugieren fatiga, estrés o enfermedad.`],
+        ['FC en reposo', `${fmtInt(last.resting_hr)} ppm`, fmtDate(last.date), `Es tu pulso más bajo del día. <b>Tu valor: ${fmtInt(last.resting_hr)} ppm</b>. Si sube 5 ppm o más sobre tu normal durante varios días, conviene bajar la intensidad porque puede indicar carga acumulada, mal sueño, deshidratación o un resfrío.`],
+        ['Sueño', `${fmt(last.sleep_h, 1)} h`, `puntaje ${last.sleep_score ?? '-'}`, `<b>Dormiste ${fmt(last.sleep_h, 1)} h</b> con puntaje ${last.sleep_score ?? '-'}. Para sostener entrenamiento, la referencia práctica es 7-9 h. Una sola mala noche no arruina la adaptación, pero varias seguidas bajan readiness y aumentan el riesgo de entrenar fuerte en mal estado.`],
+        ['Body Battery máx', fmtInt(last.body_battery_max), `mín ${fmtInt(last.body_battery_min)}`, `Body Battery estima tu energía corporal entre 0 y 100. <b>Tu máximo fue ${fmtInt(last.body_battery_max)}</b> y el mínimo ${fmtInt(last.body_battery_min)}. Cargar cerca de 90-100 indica buena recuperación; si amaneces bajo de forma repetida, prioriza sueño y días suaves.`],
+        ['Estrés diario', fmtInt(last.stress_avg), last.stress_avg == null ? 'sin dato' : last.stress_avg <= 25 ? 'bajo, bien' : last.stress_avg <= 50 ? 'moderado' : 'alto', `Garmin estima estrés fisiológico durante el día. <b>Tu promedio: ${fmtInt(last.stress_avg)}</b>. Como guía, 0-25 es bajo, 26-50 moderado y sobre 50 alto. Un día alto no exige parar, pero si coincide con HRV baja o pulso en reposo alto, mejor no hacer calidad.`],
+        ['Respiración nocturna', last.respiration_sleep_brpm == null ? '-' : `${fmt(last.respiration_sleep_brpm, 1)} resp/min`, fmtDate(last.date), `Respiraciones por minuto durante el sueño. <b>Tu valor: ${last.respiration_sleep_brpm == null ? '-' : fmt(last.respiration_sleep_brpm, 1)}</b>. Lo importante es tu tendencia personal: un aumento sostenido puede acompañar enfermedad o estrés. No se interpreta como una métrica de rendimiento.`],
+      ] : [];
+      document.getElementById('recovery-cards').innerHTML = recoveryCards.map(c => `<div class="card"><div class="muted">${c[0]}</div><div class="value">${c[1]}</div><div class="muted">${c[2]}</div></div>`).join('');
+      bindSimpleCards('#recovery-cards .card', recoveryCards.map(c => [c[0], c[3]]));
       const x = series.map(d => d.date);
       const base = { tooltip: { trigger: 'axis' }, grid: { left: 45, right: 45, top: 30, bottom: 30 }, xAxis: { type: 'category', data: x, ...axisStyle, splitLine: { show: false } } };
       chartOf('hrv-chart').setOption({ ...base, legend: { textStyle: { color: '#cbd5e1' }, top: 0 }, yAxis: { type: 'value', scale: true, name: 'ms', ...axisStyle },
@@ -935,7 +1041,29 @@ let pmcDataCache = null;
         <p class="help">Progresión máx. 10 % semanal hasta el taper; en taper se recorta 30-50 %. Es una guía de volumen, no una prescripción: si el cuerpo pide menos, manda el cuerpo.</p>` : ''}
         ${(p.taper_checklist || []).length ? `<h3 style="margin:.8rem 0 .3rem">Checklist de taper</h3>
         <table><tbody>${p.taper_checklist.map(t => `<tr><td style="white-space:nowrap">${fmtDate(t.date)}</td><td>${t.label}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      bindRaceCardDetails(race);
     }
+
+    function bindRaceCardDetails(race) {
+      const g = race.goal, p = race.plan;
+      const isTrail = (g.kind || 'trail') === 'trail';
+      const details = [
+        ['Días para la carrera', `Quedan <b>${p.days_left} días</b> (${fmt(p.weeks_left, 1)} semanas) para ${g.name} (${fmtDate(g.race_date)}). El plan reparte la progresión hasta el taper; no es necesario completar cada número exacto, sirve como referencia de volumen.`],
+        ['Tipo de carrera', `${isTrail ? 'Carrera de trail: la comparación principal es el desnivel, además de los km.' : 'Carrera de running: la comparación principal es el volumen en km.'} La carrera exige <b>${g.distance_km} km${isTrail && g.ascent_m ? ' y ' + fmtInt(g.ascent_m) + ' m D+' : ''}</b>.`],
+        ['Fase actual', `Estás en <b>${phaseNames[p.phase] || p.phase}</b>. ${p.advice} El taper está previsto desde ${fmtDate(p.taper_start)} para llegar fresco.`],
+        ['Fitness y forma', `CTL actual: <b>${fmt(p.ctl, 0)}</b>; forma (TSB): <b>${fmt(p.tsb, 0)}</b>. Durante la preparación es normal estar algo negativo. Para el día de carrera el objetivo es llegar entre +5 y +25: fresco sin haber perdido demasiada forma.`],
+        ['Tiempo estimado', `Estimación actual: <b>${fmt(p.estimated_time_h, 1)} h</b>. ${g.target_time_h ? `Tu objetivo declarado es ${fmt(g.target_time_h, 1)} h.` : 'Es una aproximación por distancia' + (isTrail ? ' y desnivel.' : '.')} Úsala como orientación, no como promesa: clima, terreno y sensaciones cambian el resultado.`],
+      ];
+      if (p.predicted_time) {
+        details.push(
+          ['Predicción optimista', `<b>${fmt(p.predicted_time.low_h, 1)} h</b>. Representa tu mejor 25 % de ritmos recientes en actividades largas. Es el escenario favorable si el día sale bien.`],
+          ['Predicción central', `<b>${fmt(p.predicted_time.mid_h, 1)} h</b>. Es tu ritmo típico reciente, calculado desde ${p.predicted_time.samples} actividades largas de los últimos 90 días. Suele ser la referencia más realista para planificar.`],
+          ['Predicción conservadora', `<b>${fmt(p.predicted_time.high_h, 1)} h</b>. Representa tu 25 % más lento. Sirve como margen si hace calor, el terreno está pesado o no llegas en tu mejor día.`],
+        );
+      }
+      bindSimpleCards('#race-plan .card', details);
+    }
+
     function updateRaceKindUI() {
       const isTrail = document.getElementById('race-kind').value === 'trail';
       const wrap = document.getElementById('race-asc-wrap');
@@ -964,6 +1092,11 @@ let pmcDataCache = null;
         <tr><td>Ritmo de 20 min</td><td>${p20(d.all_time['20min_mps'])}</td><td>${p20(d.last_90d['20min_mps'])}</td></tr></tbody></table>`;
       const vc = (e, l) => `<div class="card"><div class="value">${e ? fmt(e.value, 1) : '-'}</div><div class="label">${l}${e ? '<br>' + fmtDate(e.date) : ''}</div></div>`;
       document.getElementById('vdot-cards').innerHTML = vc(d.vo2max_device, 'Reloj (último)') + vc(d.last_90d.vdot, 'Estimado VDOT (90 días)') + vc(d.all_time.vdot, 'Estimado VDOT mejor (2 años)');
+      bindSimpleCards('#vdot-cards .card', [
+        ['VO2 máx del reloj', `<b>${d.vo2max_device ? fmt(d.vo2max_device.value, 1) : '-'}</b>. Es el valor calculado por Garmin desde tus actividades y pulso. Úsalo sobre todo como tendencia: si sube o baja con los meses, no como número exacto de laboratorio.`],
+        ['VDOT estimado de 90 días', `<b>${d.last_90d.vdot ? fmt(d.last_90d.vdot.value, 1) : '-'}</b>. Se estima desde tus mejores 5 km, 10 km y media maratón de los últimos 90 días con la fórmula de Jack Daniels. Solo refleja tu nivel si esas distancias fueron corridas realmente fuerte.`],
+        ['Mejor VDOT de 2 años', `<b>${d.all_time.vdot ? fmt(d.all_time.vdot.value, 1) : '-'}</b>. Es tu mejor estimación histórica reciente. Si está muy por encima del VDOT actual, puede significar detraining o simplemente que últimamente no has hecho pruebas/carreras al máximo.`],
+      ]);
       chartOf('vdot-chart').setOption({
         tooltip: { trigger: 'axis' },
         grid: { left: 45, right: 20, top: 30, bottom: 30 },
@@ -988,11 +1121,35 @@ let pmcDataCache = null;
     async function askCoach() {
       const q = document.getElementById('coach-q').value.trim();
       const out = document.getElementById('coach-a');
+      const btn = document.querySelector('#coach button.primary');
       if (q.length < 2) return;
-      out.textContent = 'Pensando...';
-      const r = await fetch('/v1/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q }) }).then(r => r.json());
-      out.textContent = r.answer || r.error || 'Sin respuesta.';
-      renderUsage(r.usage, r.month);
+      out.textContent = 'Pensando…';
+      btn.disabled = true;
+      btn.textContent = 'Preguntando…';
+      const ctrl = new AbortController();
+      const timeout = setTimeout(() => ctrl.abort(), 100000);
+      const slowNotice = setTimeout(() => {
+        out.textContent = 'El coach sigue pensando… la respuesta puede tardar unos segundos.';
+      }, 8000);
+      try {
+        const r = await fetchJson('/v1/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: q }),
+          signal: ctrl.signal,
+        });
+        out.textContent = r.answer || r.error || 'Sin respuesta.';
+        renderUsage(r.usage, r.month);
+      } catch (error) {
+        out.textContent = error.name === 'AbortError'
+          ? 'El coach tardó demasiado en responder. Intenta de nuevo en unos segundos.'
+          : `No se pudo consultar al coach: ${error.message}`;
+      } finally {
+        clearTimeout(timeout);
+        clearTimeout(slowNotice);
+        btn.disabled = false;
+        btn.textContent = 'Preguntar';
+      }
     }
     function renderUsage(u, m) {
       const usd = v => v == null ? '-' : 'US$' + Number(v).toFixed(4);
@@ -1007,21 +1164,31 @@ let pmcDataCache = null;
     let activityTimeseries = null;
     let selectedChannels = new Set(['altitude_m', 'hr_bpm', 'pace_min_km', 'grade_pct']);
     let currentActivityId = null;
+    let activityRequestSeq = 0;
 
     async function loadActivities() {
-      const data = await fetch('/v1/activities?limit=50').then(r => r.json());
       const container = document.getElementById('activities');
-      container.innerHTML = '';
-      data.forEach(a => {
-        const el = document.createElement('div');
-        el.className = 'activity';
-        el.dataset.id = a.id;
-        el.innerHTML = `<div><strong>${fmtDate(a.start_time_utc)}</strong> — ${sportEs(a.sport)}</div>
-          <div class="muted">${fmt(a.distance_km, 1)} km · ${fmt(a.duration_min, 0)} min · ${fmtInt(a.ascent_m)} m D+</div>`;
-        el.addEventListener('click', () => selectActivity(a.id, el));
-        container.appendChild(el);
-      });
-      if (data[0]) selectActivity(data[0].id, container.firstElementChild);
+      container.innerHTML = '<div class="muted">Cargando actividades…</div>';
+      try {
+        const data = await fetchJson('/v1/activities?limit=50');
+        container.innerHTML = '';
+        if (!data.length) {
+          container.innerHTML = '<div class="muted">Sin actividades importadas.</div>';
+          return;
+        }
+        data.forEach(a => {
+          const el = document.createElement('div');
+          el.className = 'activity';
+          el.dataset.id = a.id;
+          el.innerHTML = `<div><strong>${fmtDate(a.start_time_utc)}</strong> — ${sportEs(a.sport)}</div>
+            <div class="muted">${fmt(a.distance_km, 1)} km · ${fmt(a.duration_min, 0)} min · ${fmtInt(a.ascent_m)} m D+</div>`;
+          el.addEventListener('click', () => selectActivity(a.id, el));
+          container.appendChild(el);
+        });
+        selectActivity(data[0].id, container.firstElementChild);
+      } catch (error) {
+        container.textContent = `No se pudieron cargar las actividades: ${error.message}`;
+      }
     }
 
     async function loadDedupeReviews() {
@@ -1042,21 +1209,39 @@ let pmcDataCache = null;
     }
 
     async function selectActivity(id, el) {
+      const seq = ++activityRequestSeq;
       document.querySelectorAll('.activity').forEach(e => e.classList.remove('active'));
       if (el) el.classList.add('active');
       currentActivityId = id;
+      const detailEl = document.getElementById('detail-content');
+      detailEl.textContent = 'Cargando detalle…';
 
-      const [detail, m, series] = await Promise.all([
-        fetch(`/v1/activities/${id}`).then(r => r.json()),
-        fetch(`/v1/activities/${id}/metrics`).then(r => r.json()),
-        fetch(`/v1/activities/${id}/timeseries?max_points=2000`).then(r => r.json())
-      ]);
+      try {
+        const [detail, m, series] = await Promise.all([
+          fetchJson(`/v1/activities/${id}`),
+          fetchJson(`/v1/activities/${id}/metrics`),
+          fetchJson(`/v1/activities/${id}/timeseries?max_points=2000`)
+        ]);
+        if (seq !== activityRequestSeq) return;
 
-      document.getElementById('detail-content').innerHTML = renderActivityDetail(detail, m);
-
-      activityTimeseries = series;
-      renderChannelSelector(series.available);
-      renderProfile();
+        detailEl.innerHTML = renderActivityDetail(detail, m);
+        activityTimeseries = series;
+        renderChannelSelector(series.available);
+        renderProfile();
+        if (window.innerWidth <= 800 && document.getElementById('activity').classList.contains('active')) {
+          detailEl.closest('.panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      } catch (error) {
+        if (seq !== activityRequestSeq) return;
+        detailEl.innerHTML = '';
+        const msg = document.createElement('div');
+        msg.className = 'insight alert';
+        msg.textContent = `No se pudo cargar el detalle de esta actividad: ${error.message}`;
+        detailEl.appendChild(msg);
+        activityTimeseries = null;
+        document.getElementById('channel-selectors').innerHTML = '';
+        document.getElementById('profile-charts').innerHTML = '';
+      }
     }
 
     const SPORT_ES = { running:'Carrera', trail_running:'Trail', walking:'Caminata', hiking:'Excursionismo',
@@ -1348,16 +1533,7 @@ let pmcDataCache = null;
       [...document.querySelectorAll('.tabs .tab')].find(b => b.dataset.tab === restoreTab)?.click();
     }
 
-    loadDashboard();
-    loadActivities();
-    loadDedupeReviews();
-    renderIntensity();
-    renderLoadComparison();
-    renderTrainingEffect();
-    renderSegmentRepeats();
-    loadRecovery();
-    loadRace();
-    loadBest();
+    loadTab(document.querySelector('.tabs .tab.active')?.dataset.tab || 'dashboard');
     fetch('/v1/sync/status').then(r => r.json()).then(st => {
       paintSyncStatus(st);
       if (st.running) pollSync();
