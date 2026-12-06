@@ -16,7 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from trailcoach.db.base import Base
 
@@ -40,6 +40,13 @@ class Athlete(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     onboarding_status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="complete"
+    )
+    # Consentimiento de ciclo menstrual: None = nunca consultada, "granted" o
+    # "revoked". Solo se ingieren datos con "granted"; revocar detiene la
+    # captura futura. La fecha permite auditoria.
+    menstrual_tracking_consent: Mapped[str | None] = mapped_column(String(16))
+    menstrual_consent_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
     )
 
 
@@ -646,6 +653,8 @@ class AthleteSourceAccount(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+
+    athlete: Mapped["Athlete"] = relationship()
 
     __table_args__ = (UniqueConstraint("athlete_id", "source"),)
 

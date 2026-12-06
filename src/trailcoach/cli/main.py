@@ -1,7 +1,7 @@
 """CLI for TrailCoach."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -494,6 +494,54 @@ def garmin_key_expiry_warning(athlete_id: UUID | str, warn_days: int = 14) -> st
                 f"key vence en {days} dias ({expires}) — renuevala en Garmin Connect"
             )
         return None
+    finally:
+        db.close()
+
+
+@cli.command("set-consent")
+@click.option("--athlete-id", required=True, help="UUID del atleta.")
+@click.option(
+    "--menstrual",
+    type=click.Choice(["grant", "revoke"]),
+    required=True,
+    help="grant: autoriza captura de ciclo menstrual; revoke: la detiene.",
+)
+def set_consent(athlete_id: str, menstrual: str):
+    """Registra el consentimiento de datos de salud sensibles del atleta.
+
+    El consentimiento queda en la BD (auditable, viaja con el atleta a la
+    plataforma multiusuario). Revocar detiene la captura futura; los datos
+    ya almacenados pueden borrarse aparte si el atleta lo pide.
+    """
+    db = SessionLocal()
+    try:
+        athlete = db.query(Athlete).filter(Athlete.id == UUID(athlete_id)).first()
+        if athlete is None:
+            raise click.ClickException("atleta no encontrado")
+        athlete.menstrual_tracking_consent = "granted" if menstrual == "grant" else "revoked"
+        athlete.menstrual_consent_updated_at = datetime.now(timezone.utc)
+        purgado = False
+        if menstrual == "revoke":
+            # minimizacion: al revocar se borra el snapshot almacenado en el cursor
+            account = (
+                db.query(AthleteSourceAccount)
+                .filter(
+                    AthleteSourceAccount.athlete_id == athlete.id,
+                    AthleteSourceAccount.source == "garmin_connect",
+                )
+                .first()
+            )
+            if account is not None and (account.cursor_json or {}).get("menstrual_cycle"):
+                cursor = dict(account.cursor_json)
+                cursor.pop("menstrual_cycle", None)
+                account.cursor_json = cursor
+                purgado = True
+        db.commit()
+        estado = "otorgado" if menstrual == "grant" else "revocado"
+        extra = "; snapshot almacenado eliminado" if purgado else ""
+        click.echo(
+            f"consentimiento de ciclo menstrual {estado} para {athlete.display_name}{extra}"
+        )
     finally:
         db.close()
 
