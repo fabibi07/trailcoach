@@ -115,13 +115,14 @@ def list_activities(
     from_date: date | None = None,
     to_date: date | None = None,
     limit: int = 50,
+    offset: int = 0,
 ):
     q = db.query(Activity)
     if from_date:
         q = q.filter(activity_day() >= from_date)
     if to_date:
         q = q.filter(activity_day() <= to_date)
-    q = q.order_by(Activity.start_time_utc.desc()).limit(limit)
+    q = q.order_by(Activity.start_time_utc.desc()).offset(offset).limit(min(limit, 200))
     return [
         {
             "id": str(a.id),

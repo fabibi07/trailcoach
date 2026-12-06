@@ -1166,29 +1166,67 @@ let pmcDataCache = null;
     let currentActivityId = null;
     let activityRequestSeq = 0;
 
+    let activitiesOffset = 0;
+    const ACTIVITIES_PAGE = 50;
+
+    function appendActivities(data, container) {
+      data.forEach(a => {
+        const el = document.createElement('div');
+        el.className = 'activity';
+        el.dataset.id = a.id;
+        el.innerHTML = `<div><strong>${fmtDate(a.start_time_utc)}</strong> \u2014 ${sportEs(a.sport)}</div>
+          <div class="muted">${fmt(a.distance_km, 1)} km \u00b7 ${fmt(a.duration_min, 0)} min \u00b7 ${fmtInt(a.ascent_m)} m D+</div>`;
+        el.addEventListener('click', () => selectActivity(a.id, el));
+        container.appendChild(el);
+      });
+    }
+
     async function loadActivities() {
       const container = document.getElementById('activities');
-      container.innerHTML = '<div class="muted">Cargando actividades…</div>';
+      container.innerHTML = '<div class="muted">Cargando actividades\u2026</div>';
+      activitiesOffset = 0;
       try {
-        const data = await fetchJson('/v1/activities?limit=50');
+        const data = await fetchJson(`/v1/activities?limit=${ACTIVITIES_PAGE}&offset=0`);
         container.innerHTML = '';
         if (!data.length) {
           container.innerHTML = '<div class="muted">Sin actividades importadas.</div>';
           return;
         }
-        data.forEach(a => {
-          const el = document.createElement('div');
-          el.className = 'activity';
-          el.dataset.id = a.id;
-          el.innerHTML = `<div><strong>${fmtDate(a.start_time_utc)}</strong> — ${sportEs(a.sport)}</div>
-            <div class="muted">${fmt(a.distance_km, 1)} km · ${fmt(a.duration_min, 0)} min · ${fmtInt(a.ascent_m)} m D+</div>`;
-          el.addEventListener('click', () => selectActivity(a.id, el));
-          container.appendChild(el);
-        });
+        appendActivities(data, container);
+        activitiesOffset = data.length;
+        if (data.length >= ACTIVITIES_PAGE) addLoadMoreButton(container);
         selectActivity(data[0].id, container.firstElementChild);
       } catch (error) {
         container.textContent = `No se pudieron cargar las actividades: ${error.message}`;
       }
+    }
+
+    function addLoadMoreButton(container) {
+      document.getElementById('activities-more')?.remove();
+      const btn = document.createElement('button');
+      btn.id = 'activities-more';
+      btn.className = 'tab';
+      btn.style.margin = '0.5rem 0';
+      btn.textContent = 'Cargar mas actividades';
+      btn.addEventListener('click', async () => {
+        btn.textContent = 'Cargando\u2026';
+        btn.disabled = true;
+        try {
+          const data = await fetchJson(`/v1/activities?limit=${ACTIVITIES_PAGE}&offset=${activitiesOffset}`);
+          appendActivities(data, container);
+          activitiesOffset += data.length;
+          if (data.length < ACTIVITIES_PAGE) {
+            btn.remove();
+          } else {
+            btn.textContent = `Cargar mas actividades (${activitiesOffset} mostradas)`;
+            btn.disabled = false;
+          }
+        } catch (e) {
+          btn.textContent = 'Error al cargar';
+          btn.disabled = false;
+        }
+      });
+      container.appendChild(btn);
     }
 
     async function loadDedupeReviews() {
