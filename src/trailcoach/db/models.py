@@ -34,6 +34,13 @@ class Athlete(Base):
     sex: Mapped[str | None] = mapped_column(String(1))
     tz_default: Mapped[str] = mapped_column(String(64), default="UTC")
     units: Mapped[str] = mapped_column(String(16), default="metric")
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("user.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    onboarding_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="complete"
+    )
 
 
 class AthleteThreshold(Base):
@@ -705,3 +712,62 @@ class Injury(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="molestia")
     severity: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     notes: Mapped[str | None] = mapped_column(String(500))
+
+class User(Base):
+    """Usuario de la plataforma (login Google OIDC).
+
+    `google_sub` es el identificador estable que Google entrega en el claim
+    `sub`; no cambia aunque el usuario cambie su correo visible. Roles:
+    athlete / coach / admin. Estados: invited / active / suspended.
+    """
+
+    __tablename__ = "user"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    display_name: Mapped[str | None] = mapped_column(String(120))
+    picture_url: Mapped[str | None] = mapped_column(String(500))
+    google_sub: Mapped[str | None] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="athlete")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="invited")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CoachAthleteAccess(Base):
+    """Asignación de un atleta a un entrenador con su nivel de acceso."""
+
+    __tablename__ = "coach_athlete_access"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    coach_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    athlete_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("athlete.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    access_level: Mapped[str] = mapped_column(String(16), nullable=False, default="read")
+
+    __table_args__ = (UniqueConstraint("coach_user_id", "athlete_id"),)
+
+
+class SyncJob(Base):
+    """Trabajo de sincronización en la cola central multiusuario.
+
+    `error_safe_message` nunca contiene secretos: solo texto apto para
+    mostrar al admin/entrenador. `stats_json` guarda conteos del resultado
+    (actividades nuevas, días de bienestar, etc.).
+    """
+
+    __tablename__ = "sync_job"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    athlete_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("athlete.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="daily")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_safe_message: Mapped[str | None] = mapped_column(Text)
+    stats_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
