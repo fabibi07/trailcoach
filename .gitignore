@@ -38,5 +38,6 @@ data/
 Thumbs.db
 
 backups/
+logs/
 scripts/run_*.bat
 scripts/sync_*.bat
