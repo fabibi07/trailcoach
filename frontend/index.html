@@ -78,6 +78,9 @@
     button { box-sizing:border-box; }
     button.primary { background:var(--accent); color:white; border:none; border-radius:.4rem; padding:.45rem .9rem; cursor:pointer; }
     button.primary:disabled { opacity:.65; cursor:wait; }
+    button.secondary { background:var(--panel); color:var(--text); border:1px solid #334155; border-radius:.4rem; padding:.35rem .8rem; cursor:pointer; font:inherit; }
+    button.secondary:hover { border-color:var(--muted); }
+    button.secondary.small { padding:.2rem .6rem; font-size:.75rem; }
     .big { font-size:2rem; font-weight:700; }
     .check.ok::before { content:'✔ '; color:var(--ok); }
     .check.no::before { content:'✘ '; color:var(--warn); }
@@ -100,7 +103,7 @@
       #activity .two-col > .panel:first-child { max-height:40vh !important; }
     }
     @media (max-width:600px), (orientation:landscape) and (max-height:520px) {
-      .tab, button.primary { min-height:44px; padding:.55rem .85rem; }
+      .tab, button.primary, button.secondary { min-height:44px; padding:.55rem .85rem; }
       input:not([type="checkbox"]):not([type="radio"]), select { min-height:44px; }
       .panel .expand-btn { min-height:44px; padding:.25rem .55rem; }
       .selectors label { min-height:44px; }
@@ -150,7 +153,7 @@
           <label>Tipo<select id="inj-kind"><option value="molestia">molestia</option><option value="dolor">dolor</option><option value="lesion">lesión</option></select></label>
           <label>Severidad<select id="inj-sev"><option value="1">1 leve</option><option value="2" selected>2</option><option value="3">3 moderada</option><option value="4">4 fuerte</option><option value="5">5 muy fuerte</option></select></label>
           <label>Nota<input type="text" id="inj-notes" placeholder="opcional" style="width:140px"></label>
-          <button class="tab active" id="inj-add" style="padding:.35rem .8rem">Registrar</button>
+          <button class="primary" id="inj-add">Registrar</button>
         </div>
         <datalist id="inj-zones">
           <option value="rodilla derecha"></option><option value="rodilla izquierda"></option>
@@ -374,12 +377,14 @@
     };
     function chanInfo(key) { return CHAN_CFG[key] || { label: key, unit: '', color: '#94a3b8' }; }
 
-    document.querySelectorAll('.tab').forEach(btn => {
+    document.querySelectorAll('.tabs .tab').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tabs .tab').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
         btn.classList.add('active');
-        document.getElementById(btn.dataset.tab).classList.add('active');
+        const target = document.getElementById(btn.dataset.tab);
+        if (!target) return;
+        target.classList.add('active');
         window.dispatchEvent(new Event('resize'));
       });
     });
@@ -415,7 +420,7 @@ let pmcDataCache = null;
         return `<div class="activity" style="display:flex;align-items:center;gap:.6rem;cursor:default">
           <span style="color:${sevColor(i.severity)};font-weight:700">${i.severity}/5</span>
           <span style="flex:1"><b>${i.zone}</b> · ${i.kind} · ${dias}${i.notes ? ' · <span class="muted">' + i.notes + '</span>' : ''}</span>
-          ${activa ? `<button class="tab inj-resolve" data-id="${i.id}" style="padding:.2rem .6rem;font-size:.75rem">resuelta</button>` : '<span class="muted" style="font-size:.75rem">resuelta</span>'}
+          ${activa ? `<button class="secondary small inj-resolve" data-id="${i.id}">resuelta</button>` : '<span class="muted" style="font-size:.75rem">resuelta</span>'}
         </div>`;
       }).join('');
       el.querySelectorAll('.inj-resolve').forEach(b => {
@@ -1280,7 +1285,7 @@ let pmcDataCache = null;
         clearTimeout(syncTimer);
         syncTimer = null;
         if (st.exit_code === 0) {
-          const activeTab = document.querySelector('.tab.active')?.dataset.tab;
+          const activeTab = document.querySelector('.tabs .tab.active')?.dataset.tab;
           if (activeTab) sessionStorage.setItem('trailcoach.syncRestoreTab', activeTab);
           setTimeout(() => location.reload(), 1500);
         }
@@ -1340,7 +1345,7 @@ let pmcDataCache = null;
     const restoreTab = sessionStorage.getItem('trailcoach.syncRestoreTab');
     if (restoreTab) {
       sessionStorage.removeItem('trailcoach.syncRestoreTab');
-      [...document.querySelectorAll('.tab')].find(b => b.dataset.tab === restoreTab)?.click();
+      [...document.querySelectorAll('.tabs .tab')].find(b => b.dataset.tab === restoreTab)?.click();
     }
 
     loadDashboard();
