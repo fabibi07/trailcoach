@@ -9,7 +9,12 @@
     :root { --bg: #0f172a; --panel: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #3b82f6; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444; }
     body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin:0; padding:1rem; background:var(--bg); color:var(--text); }
     body > * { max-width:1800px; margin-left:auto; margin-right:auto; }
-    h1 { margin:0 0 .5rem; font-size:1.25rem; }
+    h1 { margin:0; font-size:1.25rem; }
+    .app-header { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:.35rem .75rem; margin-bottom:.5rem; }
+    .sync-area { display:flex; align-items:flex-start; justify-content:flex-end; flex-wrap:wrap; gap:.25rem .5rem; text-align:right; max-width:70%; }
+    #sync-btn { flex:0 0 auto; }
+    #sync-status { flex:0 1 26rem; line-height:1.25; padding-top:.25rem; }
+    #sync-status:empty { display:none; }
     .muted { color:var(--muted); font-size:.85rem; }
     .tabs { display:flex; gap:.5rem; margin-bottom:1rem; overflow-x:auto; -webkit-overflow-scrolling:touch; }
     .tab { white-space:nowrap; flex:0 0 auto; }
@@ -28,7 +33,7 @@
     .panel .expand-btn:hover { color:var(--text); border-color:var(--muted); }
     .panel.expanded { position:fixed; inset:1.5rem; z-index:100; overflow:auto; box-shadow:0 0 0 100vmax #0f172acc; }
     .panel.expanded .chart { height:calc(100vh - 12rem) !important; }
-    .panel.expanded .mini-chart { height:calc((100vh - 16rem) / 3) !important; }
+    .panel.expanded .mini-chart { height:clamp(140px, 28vh, 220px) !important; }
     table.nowrap-first td:first-child { white-space:nowrap; }
     .cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap:.9rem; }
     .card { background:#0f172a66; border-radius:.5rem; padding:1rem .75rem; text-align:center; }
@@ -43,7 +48,7 @@
     .activity { cursor:pointer; padding:.5rem; border-bottom:1px solid #334155; }
     .activity:hover, .activity.active { background:#334155; }
     .two-col { display:grid; grid-template-columns: 280px 1fr; gap:1rem; }
-    @media (max-width:900px) { .two-col { grid-template-columns: 1fr; } }
+    @media (max-width:800px) { .two-col { grid-template-columns: 1fr; } }
     .selectors { display:flex; flex-wrap:wrap; gap:.5rem; margin-bottom:.75rem; }
     .selectors label { display:flex; align-items:center; gap:.25rem; font-size:.8rem; color:var(--muted); cursor:pointer; }
     #profile-charts { display:flex; flex-direction:column; gap:.5rem; }
@@ -69,8 +74,10 @@
     .insight.alert { border-color:var(--danger); }
     .form-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:end; margin-bottom:.75rem; }
     .form-row label { display:flex; flex-direction:column; font-size:.8rem; color:var(--muted); gap:.2rem; }
-    input, textarea, select { background:#0f172a; color:var(--text); border:1px solid #334155; border-radius:.4rem; padding:.4rem .5rem; font:inherit; }
+    input, textarea, select { background:#0f172a; color:var(--text); border:1px solid #334155; border-radius:.4rem; padding:.4rem .5rem; font:inherit; box-sizing:border-box; }
+    button { box-sizing:border-box; }
     button.primary { background:var(--accent); color:white; border:none; border-radius:.4rem; padding:.45rem .9rem; cursor:pointer; }
+    button.primary:disabled { opacity:.65; cursor:wait; }
     .big { font-size:2rem; font-weight:700; }
     .check.ok::before { content:'✔ '; color:var(--ok); }
     .check.no::before { content:'✘ '; color:var(--warn); }
@@ -78,6 +85,10 @@
     @media (max-width:600px) {
       body { padding:.5rem; }
       body > * { max-width:100%; }
+      .app-subtitle { display:none; }
+      .app-header { align-items:center; }
+      .sync-area { max-width:calc(100% - 7.5rem); margin-left:auto; }
+      #sync-status { flex-basis:100%; padding-top:0; }
       .grid { grid-template-columns:1fr; }
       .cards { grid-template-columns: repeat(2, 1fr); }
       .card .value { font-size:1.2rem; }
@@ -88,15 +99,27 @@
       h2 { font-size:1.05rem; }
       #activity .two-col > .panel:first-child { max-height:40vh !important; }
     }
+    @media (max-width:600px), (orientation:landscape) and (max-height:520px) {
+      .tab, button.primary { min-height:44px; padding:.55rem .85rem; }
+      input:not([type="checkbox"]):not([type="radio"]), select { min-height:44px; }
+      .panel .expand-btn { min-height:44px; padding:.25rem .55rem; }
+      .selectors label { min-height:44px; }
+    }
+    @media (orientation: landscape) and (max-height:520px) {
+      .panel.expanded { inset:.5rem; }
+      .panel.expanded .help { display:none; }
+      .panel.expanded .chart { height:calc(100vh - 6.5rem) !important; }
+    }
   </style>
 </head>
 <body>
-  <h1>TrailCoach <span class="muted">Fase 2 — Training Engine + UI</span>
-    <span style="float:right; font-size:.85rem; font-weight:normal">
+  <header class="app-header">
+    <h1>TrailCoach <span class="muted app-subtitle">Fase 2 — Training Engine + UI</span></h1>
+    <div class="sync-area">
       <button id="sync-btn" class="primary" onclick="startSync()">Sincronizar ahora</button>
-      <span id="sync-status" class="muted" style="margin-left:.5rem"></span>
-    </span>
-  </h1>
+      <span id="sync-status" class="muted"></span>
+    </div>
+  </header>
   <div class="tabs">
     <button class="tab active" data-tab="dashboard">Resumen</button>
     <button class="tab" data-tab="recovery">Recuperación</button>
@@ -333,6 +356,7 @@
 
     const CHAN_CFG = {
       altitude_m: { label: 'Altitud', unit: 'm', color: '#22c55e', area: true },
+      distance_m: { label: 'Distancia', unit: 'km', color: '#cbd5e1', scale: 0.001 },
       hr_bpm: { label: 'FC', unit: 'bpm', color: '#ef4444' },
       speed_mps: { label: 'Velocidad', unit: 'km/h', color: '#3b82f6', scale: 3.6 },
       pace_min_km: { label: 'Ritmo', unit: 'min/km', color: '#f59e0b', formatter: fmtPace },
@@ -969,7 +993,7 @@ let pmcDataCache = null;
       const usd = v => v == null ? '-' : 'US$' + Number(v).toFixed(4);
       const parts = [];
       if (u) parts.push(`Esta respuesta: ${u.input_tokens} tokens enviados + ${u.output_tokens} recibidos ≈ ${usd(u.cost_usd)}.`);
-      if (m) parts.push(`Este mes: ${m.questions} preguntas, ${m.input_tokens + m.output_tokens} tokens ≈ ${usd(m.cost_usd)} (estimado; el cobro real está en console.anthropic.com → Usage).`);
+      if (m) parts.push(`Este mes: ${m.questions} preguntas, ${m.input_tokens + m.output_tokens} tokens ≈ ${usd(m.cost_usd)} (estimado; el cobro real está en la consola del proveedor de IA configurado).`);
       document.getElementById('coach-usage').textContent = parts.join(' ');
     }
     fetch('/v1/ask/usage').then(r => r.json()).then(m => renderUsage(null, m)).catch(() => {});
@@ -1158,7 +1182,8 @@ let pmcDataCache = null;
     function renderChannelSelector(available) {
       const container = document.getElementById('channel-selectors');
       container.innerHTML = '';
-      available.filter(key => !key.startsWith('_')).forEach(key => {
+      const hidden = new Set(['elapsed_s', 'lat', 'lon']);
+      available.filter(key => !key.startsWith('_') && !hidden.has(key)).forEach(key => {
         const info = chanInfo(key);
         const label = document.createElement('label');
         label.innerHTML = `<input type="checkbox" value="${key}" ${selectedChannels.has(key) ? 'checked' : ''}> ${info.label}`;
@@ -1233,9 +1258,11 @@ let pmcDataCache = null;
       const btn = document.getElementById('sync-btn');
       if (st.running) {
         btn.disabled = true;
+        btn.textContent = 'Sincronizando…';
         el.textContent = 'sincronizando con Garmin… (puede tardar unos minutos)';
       } else {
         btn.disabled = false;
+        btn.textContent = 'Sincronizar ahora';
         if (st.finished_at) {
           el.textContent = st.exit_code === 0
             ? `última sync OK a las ${fmtSyncTime(st.finished_at)}`
@@ -1252,7 +1279,11 @@ let pmcDataCache = null;
       } else if (syncTimer) {
         clearTimeout(syncTimer);
         syncTimer = null;
-        if (st.exit_code === 0) setTimeout(() => location.reload(), 1500);
+        if (st.exit_code === 0) {
+          const activeTab = document.querySelector('.tab.active')?.dataset.tab;
+          if (activeTab) sessionStorage.setItem('trailcoach.syncRestoreTab', activeTab);
+          setTimeout(() => location.reload(), 1500);
+        }
       }
     }
 
@@ -1265,7 +1296,7 @@ let pmcDataCache = null;
 
     // --- Paneles expandibles: botón "ampliar" en cada panel con gráfico -----
     document.querySelectorAll('.panel').forEach(p => {
-      if (!p.querySelector('.chart')) return;
+      if (!p.querySelector('.chart, .mini-chart, #profile-charts')) return;
       const btn = document.createElement('button');
       btn.className = 'expand-btn';
       btn.textContent = '⛶ ampliar';
@@ -1305,6 +1336,12 @@ let pmcDataCache = null;
       });
       document.body.style.overflow = '';
     });
+
+    const restoreTab = sessionStorage.getItem('trailcoach.syncRestoreTab');
+    if (restoreTab) {
+      sessionStorage.removeItem('trailcoach.syncRestoreTab');
+      [...document.querySelectorAll('.tab')].find(b => b.dataset.tab === restoreTab)?.click();
+    }
 
     loadDashboard();
     loadActivities();
