@@ -338,7 +338,17 @@
     <div class="two-col">
       <div class="panel" style="max-height:85vh; overflow:auto;">
         <h2>Actividades</h2>
-        <div id="activities"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:.4rem;align-items:end;margin-bottom:.5rem;font-size:.85rem">
+      <label class="muted">Deporte<br><select id="act-filter-sport" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.25rem .4rem">
+        <option value="">Todos</option>
+      </select></label>
+      <label class="muted">Desde<br><input type="date" id="act-filter-from" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.2rem .3rem"></label>
+      <label class="muted">Hasta<br><input type="date" id="act-filter-to" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.2rem .3rem"></label>
+      <button class="tab" id="act-filter-apply" style="padding:.3rem .7rem">Filtrar</button>
+      <button class="tab" id="act-filter-clear" style="padding:.3rem .7rem">Limpiar</button>
+      <span id="act-filter-count" class="muted" style="margin-left:auto"></span>
+    </div>
+    <div id="activities"></div>
         <h3 style="margin-top:1rem">Duplicados por revisar</h3>
         <div id="dedupe-reviews" class="muted">Cargando…</div>
       </div>
@@ -374,6 +384,17 @@
       return `${m}:${sec.toString().padStart(2,'0')}`;
     }
     function fmtDate(iso) { return iso ? new Date(iso).toLocaleDateString('es-CL') : '-'; }
+
+    // deep-link: ?athlete_id= en la URL manda sobre localStorage (una sola vez al cargar)
+    (function syncAthleteFromUrl() {
+      try {
+        const aid = new URLSearchParams(location.search).get('athlete_id');
+        if (aid) {
+          localStorage.setItem('trailcoach_athlete_id', aid);
+          history.replaceState(null, '', location.pathname);
+        }
+      } catch (_) {}
+    })();
 
     function selectedAthleteId() {
       return localStorage.getItem('trailcoach_athlete_id') || '';
@@ -443,7 +464,8 @@
     const tabLoaders = {
       dashboard: loadDashboard,
       activity: () => { loadActivities();
-      loadVolumeSummary(); loadDedupeReviews(); },
+      loadVolumeSummary();
+      populateSportFilter(); loadDedupeReviews(); },
       recovery: loadRecovery,
       race: loadRace,
       best: loadBest,
@@ -1437,6 +1459,33 @@ let pmcDataCache = null;
         el.textContent = 'No se pudo cargar: ' + e.message;
       }
     }
+    let sportsPopulated = false;
+    async function populateSportFilter() {
+      if (sportsPopulated) return;
+      try {
+        const deportes = await fetchJson('/v1/sports');
+        const sel = document.getElementById('act-filter-sport');
+        if (!sel) return;
+        const actual = sel.value;
+        sel.innerHTML = '<option value="">Todos</option>' + deportes.map(d => `<option value="${d}">${sportEs(d)}</option>`).join('');
+        sel.value = actual;
+        sportsPopulated = true;
+      } catch (_) {}
+    }
+    document.getElementById('act-filter-apply')?.addEventListener('click', () => {
+      activityFilters.sport = document.getElementById('act-filter-sport').value;
+      activityFilters.from = document.getElementById('act-filter-from').value;
+      activityFilters.to = document.getElementById('act-filter-to').value;
+      loadActivities();
+    });
+    document.getElementById('act-filter-clear')?.addEventListener('click', () => {
+      activityFilters.sport = activityFilters.from = activityFilters.to = '';
+      document.getElementById('act-filter-sport').value = '';
+      document.getElementById('act-filter-from').value = '';
+      document.getElementById('act-filter-to').value = '';
+      loadActivities();
+    });
+
     document.getElementById('vol-week-btn')?.addEventListener('click', function() {
       volGroupBy = 'week';
       this.classList.add('active');
@@ -1450,15 +1499,24 @@ let pmcDataCache = null;
       loadVolumeSummary();
     });
 
+    const activityFilters = { sport: '', from: '', to: '' };
+    function activitiesQuery(offset) {
+      let q = `/v1/activities?limit=${ACTIVITIES_PAGE}&offset=${offset}`;
+      if (activityFilters.sport) q += '&sport=' + encodeURIComponent(activityFilters.sport);
+      if (activityFilters.from) q += '&from_date=' + activityFilters.from;
+      if (activityFilters.to) q += '&to_date=' + activityFilters.to;
+      return q;
+    }
+
     async function loadActivities() {
       const container = document.getElementById('activities');
       container.innerHTML = '<div class="muted">Cargando actividades\u2026</div>';
       activitiesOffset = 0;
       try {
-        const data = await fetchJson(`/v1/activities?limit=${ACTIVITIES_PAGE}&offset=0`);
+        const data = await fetchJson(activitiesQuery(0));
         container.innerHTML = '';
         if (!data.length) {
-          container.innerHTML = '<div class="muted">Sin actividades importadas.</div>';
+          container.innerHTML = '<div class="muted">' + (activityFilters.sport || activityFilters.from || activityFilters.to ? 'Sin actividades con esos filtros.' : 'Sin actividades importadas.') + '</div>';
           return;
         }
         appendActivities(data, container);
@@ -1481,7 +1539,7 @@ let pmcDataCache = null;
         btn.textContent = 'Cargando\u2026';
         btn.disabled = true;
         try {
-          const data = await fetchJson(`/v1/activities?limit=${ACTIVITIES_PAGE}&offset=${activitiesOffset}`);
+          const data = await fetchJson(activitiesQuery(activitiesOffset));
           appendActivities(data, container);
           activitiesOffset += data.length;
           if (data.length < ACTIVITIES_PAGE) {

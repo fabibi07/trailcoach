@@ -144,9 +144,12 @@ def list_activities(
     to_date: date | None = None,
     limit: int = 50,
     offset: int = 0,
+    sport: str | None = None,
 ):
     athlete = resolve_athlete(db)
     q = db.query(Activity).filter(Activity.athlete_id == athlete.id)
+    if sport:
+        q = q.filter(Activity.sport == sport)
     if from_date:
         q = q.filter(activity_day() >= from_date)
     if to_date:
@@ -165,6 +168,19 @@ def list_activities(
         }
         for a in q.all()
     ]
+
+
+@app.get("/v1/sports")
+def list_sports(db: DbSession):
+    """Deportes distintos presentes en las actividades del atleta (para filtros de UI)."""
+    athlete = resolve_athlete(db)
+    rows = (
+        db.query(Activity.sport)
+        .filter(Activity.athlete_id == athlete.id)
+        .distinct()
+        .all()
+    )
+    return sorted(r[0] for r in rows if r[0])
 
 
 @app.get("/v1/dedupe/reviews")
