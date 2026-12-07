@@ -286,6 +286,11 @@
   </div>
 
   <div id="best" class="tab-content">
+    <div class="panel">
+      <h2>Zonas de pulso de referencia</h2>
+      <p class="help">Se ajustan con tus actividades (FC máx y umbrales estimados). Úsalas para dosificar: rodajes en Z1-Z2, tempo en Z3, calidad en Z4-Z5.</p>
+      <div id="hr-zones-ref-best"></div>
+    </div>
     <div class="grid grid-1">
       <div class="panel">
         <h2>Mejores marcas (ruta y pista)</h2>
@@ -1283,17 +1288,20 @@ let pmcDataCache = null;
 
     async function loadHrZonesRef() {
       const el = document.getElementById('hr-zones-ref');
-      if (!el) return;
+      const elBest = document.getElementById('hr-zones-ref-best');
+      if (!el && !elBest) return;
       try {
         const data = await fetchJson('/v1/hr-zones');
         const sport = (data.sports || {}).RUNNING || (data.sports || {}).DEFAULT || Object.values(data.sports || {})[0];
         if (!sport || !sport.ranges) { el.innerHTML = ''; return; }
         const ZC = ['#60a5fa', '#22c55e', '#eab308', '#f97316', '#ef4444'];
         const ZNOMBRE = ['recuperación', 'aeróbica suave', 'aeróbica media', 'umbral', 'máxima'];
-        el.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.84rem">' +
+        const htmlZonas = '<div style="display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.84rem">' +
           sport.ranges.map(r => `<span style="white-space:nowrap"><span style="display:inline-block;width:.6rem;height:.6rem;border-radius:2px;background:${ZC[r.zone - 1] || '#666'};margin-right:.25rem"></span><b>Z${r.zone}</b> ${r.zone === 1 ? '<' + r.to_bpm : r.from_bpm + '–' + r.to_bpm} <span class="muted">${ZNOMBRE[r.zone - 1] || ''}</span></span>`).join('') +
           `</div><p class="help" style="margin:.2rem 0 0">Tus zonas de pulso del reloj (ppm)${sport.lthr_bpm ? ' · LTHR ' + sport.lthr_bpm : ''}${sport.hr_max_bpm ? ' · FC máx ' + sport.hr_max_bpm : ''} — respeta la zona del día según tu plan: rodajes en Z1-Z2, calidad en Z4-Z5.</p>`;
-      } catch (_) { el.innerHTML = ''; }
+        if (el) el.innerHTML = htmlZonas;
+        if (elBest) elBest.innerHTML = htmlZonas;
+      } catch (_) { if (el) el.innerHTML = ''; }
     }
     loadHrZonesRef();
 
@@ -1336,13 +1344,30 @@ let pmcDataCache = null;
         ascent_m: { label: 'Desnivel', unit: 'm', fmt: v => Math.round(v) },
         activities: { label: 'Sesiones', unit: '', fmt: v => v },
       }[volMetric];
-      const labels = rowsAsc.map(r => volGroupBy === 'week' ? (r.period || r.week).replace('-W', ' sem') : (r.period || r.week));
+      const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+      const fmtPeriodo = (per) => {
+        if (volGroupBy === 'week') {
+          const m = (per || '').match(/(\d{4})-W(\d{2})/);
+          if (m) {
+            // lunes de esa semana ISO: 4-ene siempre cae en la semana 1
+            const jan4 = new Date(Date.UTC(+m[1], 0, 4));
+            const lun = new Date(jan4);
+            lun.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7) + (parseInt(m[2], 10) - 1) * 7);
+            return lun.toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
+          }
+          return per;
+        }
+        const mm = (per || '').match(/(\d{4})-(\d{2})/);
+        if (mm) return MESES[parseInt(mm[2], 10) - 1] + " '" + mm[1].slice(2);
+        return per;
+      };
+      const labels = rowsAsc.map(r => fmtPeriodo(r.period || r.week));
       const vals = rowsAsc.map(r => r[volMetric]);
       const esActual = rowsAsc.length - 1;
       volumeChart.setOption({
         grid: { left: 45, right: 10, top: 18, bottom: 24 },
-        xAxis: { type: 'category', data: labels, axisLabel: { color: '#9ca3af', fontSize: 10, rotate: 35 }, axisLine: { lineStyle: { color: '#374151' } } },
-        yAxis: { type: 'value', name: MET.unit, axisLabel: { color: '#9ca3af', fontSize: 10 }, splitLine: { lineStyle: { color: '#1f2937' } } },
+        xAxis: { type: 'category', data: labels, axisLabel: { color: '#9ca3af', fontSize: 10, rotate: volGroupBy === 'week' ? 38 : 0 }, axisLine: { lineStyle: { color: '#374151' } } },
+        yAxis: { type: 'value', name: MET.unit, nameTextStyle: { color: '#9ca3af' }, axisLabel: { color: '#9ca3af', fontSize: 10 }, splitLine: { lineStyle: { color: '#1f2937' } } },
         tooltip: {
           trigger: 'axis',
           backgroundColor: '#111827', borderColor: '#374151', textStyle: { color: '#e5e7eb', fontSize: 12 },
@@ -1355,6 +1380,10 @@ let pmcDataCache = null;
           type: 'bar',
           data: vals.map((v, i) => ({ value: v, itemStyle: { color: i === esActual ? '#f59e0b' : '#3b82f6', borderRadius: [3, 3, 0, 0] } })),
           barMaxWidth: 28,
+          label: {
+            show: true, position: 'top', fontSize: 9, color: '#94a3b8',
+            formatter: (params) => MET.fmt(vals[params.dataIndex]),
+          },
         }],
       }, true);
     }
