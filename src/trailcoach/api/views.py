@@ -752,6 +752,48 @@ def delete_injury(injury_id: UUID) -> dict[str, Any]:
         return {"deleted": str(injury_id)}
 
 
+@router.get("/v1/coach/overview")
+def coach_overview() -> dict[str, Any]:
+    """Resumen de todos los atletas para la vista de entrenador (B5-lite).
+
+    Privacidad: NO incluye ciclo menstrual — compartirlo con el entrenador
+    es un alcance de consentimiento separado que requiere auth (B3).
+    """
+    from trailcoach.api.main import athlete_state_data
+
+    def _f(v: Any) -> float | None:
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    with get_db() as db:
+        athletes = []
+        for athlete in db.query(Athlete).order_by(Athlete.created_at).all():
+            st = athlete_state_data(db, athlete)
+            insights = st.get("insights") or []
+            injuries = [
+                i for i in (st.get("injuries") or []) if not i.get("end_date")
+            ]
+            athletes.append(
+                {
+                    "id": str(athlete.id),
+                    "display_name": athlete.display_name,
+                    "readiness": st.get("readiness"),
+                    "ctl": _f((st.get("fitness") or {}).get("ctl")),
+                    "atl": _f((st.get("fatigue") or {}).get("atl")),
+                    "tsb": _f((st.get("form") or {}).get("tsb")),
+                    "acwr": st.get("acwr"),
+                    "last_7d": st.get("last_7d"),
+                    "active_injuries": injuries,
+                    "n_warnings": sum(
+                        1 for i in insights if i.get("level") in ("warn", "alert")
+                    ),
+                }
+            )
+        return {"athletes": athletes, "as_of": date.today().isoformat()}
+
+
 @router.get("/v1/ask/usage")
 def ask_usage() -> dict[str, Any]:
     """Consumo de tokens del Coach IA en el mes actual (registro local)."""

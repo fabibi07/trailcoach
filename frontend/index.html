@@ -126,12 +126,21 @@
     </div>
   </header>
   <div class="tabs">
+    <button class="tab" data-tab="team" id="team-tab-btn" style="display:none">Equipo</button>
     <button class="tab active" data-tab="dashboard">Resumen</button>
     <button class="tab" data-tab="recovery">Recuperación</button>
     <button class="tab" data-tab="race">Carrera objetivo</button>
     <button class="tab" data-tab="best">Mejores marcas</button>
     <button class="tab" data-tab="activity">Actividad</button>
     <button class="tab" data-tab="coach">Coach IA</button>
+  </div>
+
+  <div id="team" class="tab-content">
+    <div class="panel">
+      <h2>Vista de entrenador</h2>
+      <p class="help">Resumen de todos los atletas. Click en una fila para abrir su dashboard completo. El ciclo menstrual no se muestra aquí: compartirlo con el entrenador es un consentimiento separado que cada atleta controla.</p>
+      <div id="team-overview">Cargando...</div>
+    </div>
   </div>
 
   <div id="dashboard" class="tab-content active">
@@ -1205,6 +1214,46 @@ let pmcDataCache = null;
       });
     }
 
+    async function loadTeamOverview() {
+      const el = document.getElementById('team-overview');
+      try {
+        const data = await (await fetch('/v1/coach/overview')).json();
+        const rows = (data.athletes || []).map(a => {
+          const r = a.readiness || {};
+          const acwr = a.acwr || {};
+          const l7 = a.last_7d || {};
+          const color = r.score == null ? 'var(--muted)' : r.score >= 75 ? 'var(--ok)' : r.score >= 35 ? 'var(--warn)' : 'var(--danger, #e55)';
+          const acwrTxt = acwr.value != null ? acwr.value.toFixed(2) + ' ' + (acwr.zone || '') : '-';
+          const inj = (a.active_injuries || []).map(i => i.zone + ' (' + i.severity + ')').join('; ') || '-';
+          return `<tr data-athlete="${a.id}" style="cursor:pointer">
+            <td><b>${a.display_name || '-'}</b></td>
+            <td style="color:${color};font-weight:700">${r.score != null ? r.score : '-'} ${r.label || ''}</td>
+            <td>${a.ctl != null ? a.ctl.toFixed(1) : '-'}</td>
+            <td>${a.atl != null ? a.atl.toFixed(1) : '-'}</td>
+            <td>${a.tsb != null ? a.tsb.toFixed(1) : '-'}</td>
+            <td>${acwrTxt}</td>
+            <td>${l7.load != null ? l7.load.toFixed(0) : '-'}</td>
+            <td>${l7.distance_km != null ? l7.distance_km.toFixed(1) : '-'}</td>
+            <td>${inj}</td>
+            <td>${a.n_warnings || 0}</td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.9rem">
+          <thead><tr style="text-align:left;color:var(--muted)">
+            <th>Atleta</th><th>Readiness</th><th>CTL</th><th>ATL</th><th>TSB</th><th>ACWR</th><th>Carga 7d</th><th>km 7d</th><th>Lesiones activas</th><th>Avisos</th>
+          </tr></thead><tbody>${rows}</tbody></table></div>
+          <p class="help" style="margin-top:.5rem">CTL = fitness (carga ~6 sem), ATL = fatiga (~7 días), TSB = forma (fitness − fatiga). Datos al ${data.as_of || 'hoy'}.</p>`;
+        el.querySelectorAll('tr[data-athlete]').forEach(tr => {
+          tr.addEventListener('click', () => {
+            localStorage.setItem('trailcoach_athlete_id', tr.dataset.athlete);
+            location.reload();
+          });
+        });
+      } catch (e) {
+        el.textContent = 'No se pudo cargar el resumen: ' + e.message;
+      }
+    }
+
     async function initAthleteSelector() {
       try {
         const resp = await fetch('/v1/athletes');
@@ -1220,6 +1269,8 @@ let pmcDataCache = null;
           localStorage.setItem('trailcoach_athlete_id', athletes[0].id);
         }
         sel.style.display = '';
+        document.getElementById('team-tab-btn').style.display = '';
+        loadTeamOverview();
         sel.addEventListener('change', () => {
           localStorage.setItem('trailcoach_athlete_id', sel.value);
           location.reload();
