@@ -202,7 +202,8 @@
       <div class="panel">
         <h2>Intensidad semanal por pulso</h2>
         <p class="help">Horas por semana en 3 zonas según tu FC umbral (LTHR). <b>Suave</b> (&lt;90 % LTHR): conversacional. <b>Medio</b> (90-100 %): "tempo", cansa sin dar tanto estímulo. <b>Fuerte</b> (&gt;LTHR): series. Referencia habitual: ~80 % suave y ~20 % medio+fuerte. Es una guía, no una regla.</p>
-        <div id="intensity" class="chart"></div>
+        <div id="hr-zones-ref" style="margin-bottom:.5rem"></div>
+    <div id="intensity" class="chart"></div>
       </div>
       <div class="panel">
         <h2>Carga Garmin vs TrailCoach</h2>
@@ -1265,6 +1266,22 @@ let pmcDataCache = null;
       }
     }
 
+    async function loadHrZonesRef() {
+      const el = document.getElementById('hr-zones-ref');
+      if (!el) return;
+      try {
+        const data = await fetchJson('/v1/hr-zones');
+        const sport = (data.sports || {}).RUNNING || (data.sports || {}).DEFAULT || Object.values(data.sports || {})[0];
+        if (!sport || !sport.ranges) { el.innerHTML = ''; return; }
+        const ZC = ['#60a5fa', '#22c55e', '#eab308', '#f97316', '#ef4444'];
+        const ZNOMBRE = ['recuperación', 'aeróbica suave', 'aeróbica media', 'umbral', 'máxima'];
+        el.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.84rem">' +
+          sport.ranges.map(r => `<span style="white-space:nowrap"><span style="display:inline-block;width:.6rem;height:.6rem;border-radius:2px;background:${ZC[r.zone - 1] || '#666'};margin-right:.25rem"></span><b>Z${r.zone}</b> ${r.zone === 1 ? '<' + r.to_bpm : r.from_bpm + '–' + r.to_bpm} <span class="muted">${ZNOMBRE[r.zone - 1] || ''}</span></span>`).join('') +
+          `</div><p class="help" style="margin:.2rem 0 0">Tus zonas de pulso del reloj (ppm)${sport.lthr_bpm ? ' · LTHR ' + sport.lthr_bpm : ''}${sport.hr_max_bpm ? ' · FC máx ' + sport.hr_max_bpm : ''} — respeta la zona del día según tu plan: rodajes en Z1-Z2, calidad en Z4-Z5.</p>`;
+      } catch (_) { el.innerHTML = ''; }
+    }
+    loadHrZonesRef();
+
     async function initAthleteSelector() {
       try {
         const resp = await fetch('/v1/athletes');
@@ -1291,6 +1308,40 @@ let pmcDataCache = null;
     initAthleteSelector();
 
     let volGroupBy = 'week';
+    let volMetric = 'distance_km';
+    let volumeChart = null;
+    function renderVolumeChart(rowsAsc, rowsDesc) {
+      const el = document.getElementById('volume-chart');
+      if (!el || typeof echarts === 'undefined') return;
+      if (!volumeChart) volumeChart = echarts.init(el);
+      const MET = {
+        distance_km: { label: 'Distancia', unit: 'km', fmt: v => v.toFixed(1) },
+        duration_h: { label: 'Tiempo', unit: 'h', fmt: v => v.toFixed(1) },
+        ascent_m: { label: 'Desnivel', unit: 'm', fmt: v => Math.round(v) },
+        activities: { label: 'Sesiones', unit: '', fmt: v => v },
+      }[volMetric];
+      const labels = rowsAsc.map(r => volGroupBy === 'week' ? (r.period || r.week).replace('-W', ' sem') : (r.period || r.week));
+      const vals = rowsAsc.map(r => r[volMetric]);
+      const esActual = rowsAsc.length - 1;
+      volumeChart.setOption({
+        grid: { left: 45, right: 10, top: 18, bottom: 24 },
+        xAxis: { type: 'category', data: labels, axisLabel: { color: '#9ca3af', fontSize: 10, rotate: 35 }, axisLine: { lineStyle: { color: '#374151' } } },
+        yAxis: { type: 'value', name: MET.unit, axisLabel: { color: '#9ca3af', fontSize: 10 }, splitLine: { lineStyle: { color: '#1f2937' } } },
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: '#111827', borderColor: '#374151', textStyle: { color: '#e5e7eb', fontSize: 12 },
+          formatter: (ps) => {
+            const r = rowsAsc[ps[0].dataIndex];
+            return `<b>${labels[ps[0].dataIndex]}</b><br>${r.distance_km.toFixed(1)} km · ${r.duration_h.toFixed(1)} h · ${Math.round(r.ascent_m)} m D+ · ${r.activities} sesiones`;
+          },
+        },
+        series: [{
+          type: 'bar',
+          data: vals.map((v, i) => ({ value: v, itemStyle: { color: i === esActual ? '#f59e0b' : '#3b82f6', borderRadius: [3, 3, 0, 0] } })),
+          barMaxWidth: 28,
+        }],
+      }, true);
+    }
     async function loadVolumeSummary() {
       const el = document.getElementById('volume-summary');
       if (!el) return;
@@ -1298,6 +1349,7 @@ let pmcDataCache = null;
         const data = await fetchJson('/v1/weekly-volume?weeks=104&group_by=' + volGroupBy);
         if (!Array.isArray(data) || !data.length) { el.textContent = 'Sin actividades en el período.'; return; }
         const rows = data.slice(-12).reverse();
+        renderVolumeChart(data.slice(-12), rows);
         const fmtDelta = (cur, prev) => {
           if (!prev) return '<span style="color:var(--muted)">-</span>';
           const d = ((cur - prev) / prev) * 100;
@@ -1307,7 +1359,14 @@ let pmcDataCache = null;
           return `<span style="color:${color}">${sign}${d.toFixed(0)}%</span>`;
         };
         const label = (p) => volGroupBy === 'week' ? p.replace('-W', ' sem ') : p;
-        el.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.88rem">
+        el.innerHTML = `<div id="volume-chart" class="chart" style="height:220px;margin-bottom:.4rem"></div>
+        <div style="margin-bottom:.5rem">
+          <button class="tab active" data-volmet="distance_km" style="padding:.15rem .6rem;font-size:.8rem">Distancia</button>
+          <button class="tab" data-volmet="duration_h" style="padding:.15rem .6rem;font-size:.8rem">Tiempo</button>
+          <button class="tab" data-volmet="ascent_m" style="padding:.15rem .6rem;font-size:.8rem">Desnivel</button>
+          <button class="tab" data-volmet="activities" style="padding:.15rem .6rem;font-size:.8rem">Sesiones</button>
+        </div>
+        <details><summary class="muted" style="cursor:pointer">Ver tabla con variaciones</summary><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.88rem">
           <thead><tr style="text-align:left;color:var(--muted)">
             <th>Período</th><th>Sesiones</th><th>Distancia</th><th>Δ</th><th>Tiempo</th><th>Δ</th><th>Desnivel</th><th>Δ</th>
           </tr></thead><tbody>${rows.map((r, i) => {
@@ -1319,8 +1378,16 @@ let pmcDataCache = null;
               <td>${r.duration_h.toFixed(1)} h</td><td>${fmtDelta(r.duration_h, prev ? prev.duration_h : null)}</td>
               <td>${Math.round(r.ascent_m)} m</td><td>${fmtDelta(r.ascent_m, prev ? prev.ascent_m : null)}</td>
             </tr>`;
-          }).join('')}</tbody></table></div>
+          }).join('')}</tbody></table></div></details>
           <p class="help" style="margin-top:.4rem">Δ = variación vs período anterior. Amarillo si subiste más de 15%: revisa que la progresión sea segura (ACWR en Resumen).</p>`;
+        el.querySelectorAll('[data-volmet]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            volMetric = btn.dataset.volmet;
+            el.querySelectorAll('[data-volmet]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            renderVolumeChart(data.slice(-12), rows);
+          });
+        });
       } catch (e) {
         el.textContent = 'No se pudo cargar: ' + e.message;
       }
@@ -1494,8 +1561,22 @@ let pmcDataCache = null;
           <div style="width:${pct(z.high)}%;background:#ef4444">${pct(z.high) > 8 ? pct(z.high) + '%' : ''}</div></div>
           <div class="muted">Suave ${fmt(z.low, 0)} min · Medio ${fmt(z.mid, 0)} min · Fuerte ${fmt(z.high, 0)} min (LTHR ${fmtInt(m.lthr)} ppm)</div>`;
       }
-      const dz = (m.device_hr_zones || []).filter(x => x.zone >= 1 && x.upper_bpm != null);
-      const dzHtml = dz.length ? `<details style="margin-top:.4rem"><summary class="muted">Zonas 1-5 del reloj</summary><table><thead><tr><th>Zona</th><th>Hasta (ppm)</th><th>Minutos</th></tr></thead><tbody>${dz.map(x => `<tr><td>Z${x.zone}</td><td>${fmtInt(x.upper_bpm)}</td><td>${fmt(x.minutes, 1)}</td></tr>`).join('')}</tbody></table></details>` : '';
+      const dz = (m.device_hr_zones || []).filter(x => x.zone >= 1);
+      const ZCOLORS = { 1:'#60a5fa', 2:'#22c55e', 3:'#eab308', 4:'#f97316', 5:'#ef4444', 6:'#b91c1c', 7:'#7f1d1d' };
+      let dzHtml = '';
+      if (dz.length) {
+        const totMin = dz.reduce((s, x) => s + x.minutes, 0) || 1;
+        const segs = dz.map(x => {
+          const pctZ = Math.max(0.5, Math.round(x.minutes / totMin * 100));
+          return `<div title="Z${x.zone}: ${fmt(x.minutes, 1)} min (${Math.round(x.minutes / totMin * 100)}%)" style="width:${pctZ}%;background:${ZCOLORS[x.zone] || '#666'}"></div>`;
+        }).join('');
+        const etiquetas = dz.map(x => {
+          const desde = x.zone === 1 ? '<' + fmtInt(x.upper_bpm) : '';
+          return `<span style="white-space:nowrap"><span style="display:inline-block;width:.6rem;height:.6rem;border-radius:2px;background:${ZCOLORS[x.zone] || '#666'};margin-right:.2rem"></span>Z${x.zone}${x.upper_bpm ? ' hasta ' + fmtInt(x.upper_bpm) : ''} · ${fmt(x.minutes, 0)} min</span>`;
+        }).join(' &nbsp; ');
+        dzHtml = `<div class="zbar" style="margin-top:.4rem">${segs}</div>
+          <div class="muted" style="font-size:.82rem;line-height:1.7">${etiquetas}</div>`;
+      }
       const dyn = [
         ['stance_time_ms', 'Contacto con el suelo', 'ms', 0, 'menos = pisada más reactiva (≈ 220-300 ms es habitual)'],
         ['vertical_oscillation_mm', 'Oscilación vertical', 'mm', 0, 'cuánto rebotas; menos = más eficiente (≈ 60-100 mm)'],

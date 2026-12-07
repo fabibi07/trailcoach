@@ -665,6 +665,47 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
     }
 
 
+@app.get("/v1/hr-zones")
+def get_hr_zones(db: DbSession):
+    """Zonas de pulso configuradas en el reloj del atleta (por deporte).
+
+    Fuente: /biometric-service/heartRateZones capturado en cada sync.
+    Los pisos (floor) definen el inicio de cada zona; el techo de Z5 es la FC max.
+    """
+    from trailcoach.db.models import AthleteSourceAccount
+
+    athlete = resolve_athlete(db)
+    account = (
+        db.query(AthleteSourceAccount)
+        .filter(
+            AthleteSourceAccount.athlete_id == athlete.id,
+            AthleteSourceAccount.source == "garmin_connect",
+        )
+        .first()
+    )
+    cursor = (account.cursor_json or {}) if account else {}
+    zones = (cursor.get("device_hr_zones") or {}).get("zones")
+    if not zones:
+        return {"sports": {}, "as_of": None}
+    out: dict = {}
+    for z in zones:
+        floors = [z.get(f"zone{i}Floor") for i in range(1, 6)]
+        if any(f is None for f in floors):
+            continue
+        hrmax = z.get("maxHeartRateUsed")
+        ranges = []
+        for i, floor in enumerate(floors):
+            upper = floors[i + 1] - 1 if i < 4 else hrmax
+            ranges.append({"zone": i + 1, "from_bpm": floor, "to_bpm": upper})
+        out[z.get("sport", "DEFAULT")] = {
+            "ranges": ranges,
+            "lthr_bpm": z.get("lactateThresholdHeartRateUsed"),
+            "hr_max_bpm": hrmax,
+            "resting_hr_bpm": z.get("restingHeartRateUsed"),
+        }
+    return {"sports": out, "as_of": (cursor.get("device_hr_zones") or {}).get("fetched_at")}
+
+
 @app.get("/v1/athlete-thresholds")
 def list_thresholds(db: DbSession):
     """Return the versioned threshold history for the configured athlete."""
