@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=os.environ.get("TRAILCOACH_ENV_FILE") or ".env",
         env_file_encoding="utf-8",
+        # el env de la instancia central tambien declara las keys Garmin por
+        # atleta (GARMIN_KEY_*), que no son campos del modelo — se leen con env_value()
+        extra="ignore",
     )
 
     env: str = Field(default="development", alias="ENV")
@@ -65,3 +68,31 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def env_value(name: str) -> str | None:
+    """Lee una variable del entorno del proceso o del archivo .env de la instancia.
+
+    Las keys Garmin por atleta (GARMIN_KEY_*) no son campos del modelo Settings —
+    viven solo en el archivo de entorno o en las variables del proceso. Las keys
+    nunca se guardan en la base de datos.
+    """
+    import os as _os
+
+    val = _os.environ.get(name)
+    if val:
+        return val
+    env_file = _os.environ.get("TRAILCOACH_ENV_FILE") or ".env"
+    try:
+        with open(env_file, encoding="utf-8-sig") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == name:
+                    v = v.strip().strip('"').strip("'")
+                    return v or None
+    except OSError:
+        pass
+    return None

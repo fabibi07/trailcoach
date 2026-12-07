@@ -7,7 +7,7 @@ from uuid import UUID
 
 import click
 
-from trailcoach.core.config import settings
+from trailcoach.core.config import env_value, settings
 from trailcoach.db.init_db import main as init_db_main
 from trailcoach.db.models import Athlete, AthleteSourceAccount, DedupeReview, SourceActivity
 from trailcoach.db.session import SessionLocal
@@ -217,8 +217,18 @@ def ingest_garmin_connect(
         account.auth_json = {"key_env": (account.auth_json or {}).get("key_env", DEFAULT_KEY_ENV)}
         db.flush()
 
+        # resolucion de key por atleta: en la instancia central cada cuenta apunta
+        # a su propia variable (GARMIN_KEY_*); en instancias monoatleta se usa la
+        # global GARMIN_PERSONAL_API_KEY como siempre. Nunca se guarda en la BD.
+        key_env = (account.auth_json or {}).get("key_env", DEFAULT_KEY_ENV)
+        api_key = None
+        if key_env and key_env != DEFAULT_KEY_ENV:
+            api_key = env_value(key_env)
+        if api_key is None:
+            api_key = secret.get_secret_value() if secret else None
+
         provider = GarminConnectProvider(
-            api_key=secret.get_secret_value() if secret else None,
+            api_key=api_key,
             include_wellness=not no_wellness,
         )
         summary = IngestionOrchestrator(db).run(
@@ -451,6 +461,68 @@ def sync_daily(ctx: click.Context, athlete_id: str):
         click.echo(f"AVISO KEY GARMIN: {expiry_warning}", err=True)
     ctx.invoke(estimate_thresholds_cmd, athlete_id=athlete_id, apply_=True, stale_weeks=None)
     ctx.invoke(recalculate, athlete_id=athlete_id, from_date=None)
+
+
+@cli.command("sync-central")
+@click.option("--only-athlete-id", default=None, help="Sincronizar solo este atleta (pruebas).")
+@click.pass_context
+def sync_central(ctx: click.Context, only_athlete_id: str | None):
+    """Worker central: sincroniza TODOS los atletas con cuenta Garmin en esta BD.
+
+    Aislamiento por atleta: un fallo en uno no detiene a los demas. Cada atleta
+    reintenta una vez con backoff de 60s ante errores transitorios (429/5xx/red).
+    Las keys se resuelven por atleta via auth_json["key_env"] (B6-lite).
+    """
+    import time as _time
+
+    db = SessionLocal()
+    try:
+        q = db.query(AthleteSourceAccount).filter(
+            AthleteSourceAccount.source == "garmin_connect"
+        )
+        if only_athlete_id:
+            q = q.filter(AthleteSourceAccount.athlete_id == UUID(only_athlete_id))
+        accounts = q.all()
+        athlete_ids = [str(a.athlete_id) for a in accounts]
+    finally:
+        db.close()
+
+    if not athlete_ids:
+        click.echo("sin cuentas garmin_connect en esta BD")
+        return
+
+    click.echo(f"sync-central: {len(athlete_ids)} atletas")
+    fallos = []
+    for aid in athlete_ids:
+        for intento in (1, 2):
+            try:
+                click.echo(f"--- atleta {aid[:8]} (intento {intento})")
+                ctx.invoke(
+                    ingest_garmin_connect,
+                    athlete_id=aid,
+                    incremental=True,
+                    from_date=None,
+                    to_date=None,
+                    no_wellness=False,
+                )
+                expiry_warning = garmin_key_expiry_warning(aid)
+                if expiry_warning:
+                    click.echo(f"AVISO KEY GARMIN: {expiry_warning}", err=True)
+                ctx.invoke(estimate_thresholds_cmd, athlete_id=aid, apply_=True, stale_weeks=None)
+                ctx.invoke(recalculate, athlete_id=aid, from_date=None)
+                break  # exito: no reintentar
+            except Exception as exc:  # aislamiento: un atleta no detiene a los demas
+                click.echo(f"  ERROR atleta {aid[:8]} intento {intento}: {exc}", err=True)
+                if intento == 1:
+                    _time.sleep(60)  # backoff ante 429/5xx/red
+                else:
+                    fallos.append(aid)
+        _time.sleep(2)  # respiro entre atletas para no martillear la API
+
+    if fallos:
+        click.echo(f"sync-central termino con {len(fallos)} atletas fallidos", err=True)
+        raise SystemExit(1)
+    click.echo("sync-central completo")
 
 
 def garmin_key_expiry_warning(athlete_id: UUID | str, warn_days: int = 14) -> str | None:
