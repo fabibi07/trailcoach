@@ -673,7 +673,7 @@ let pmcDataCache = null;
       // tarjetas tipo botón: clic expande la explicación completa de cada métrica
       // la tarjeta de componentes (span 2) solo existe si hay datos; sin ella los índices corren
       const hasComp = !!panel.querySelector('.cards .card[style*="span 2"]');
-      const keys = ['readiness', ...(hasComp ? [null] : []), 'acwr', 'monotony', 'ctl', 'atl', 'tsb', 'load7', 'km7', 'asc7', 'load28', 'km28', 'asc28', 'ftp', 'lthr'];
+      const keys = ['readiness', ...(hasComp ? [null] : []), ...(s.cycle ? ['cycle'] : []), 'acwr', 'monotony', 'ctl', 'atl', 'tsb', 'load7', 'km7', 'asc7', 'load28', 'km28', 'asc28', 'ftp', 'lthr'];
       panel.querySelectorAll('.cards .card').forEach((c, i) => {
         const k = keys[i];
         if (!k) return;
@@ -692,6 +692,18 @@ let pmcDataCache = null;
       const ftpPaceV = th.ftp_pace_mps ? fmtPace(16.6666667 / th.ftp_pace_mps.value) : '-';
       const z = { sweet_spot: 'en rango seguro: la progresión es sostenible', high: 'subiendo rápido: conviene no aumentar más esta semana', danger: 'zona de riesgo: la carga subió demasiado rápido, baja el volumen', low: 'descarga: estás recuperando o detraneando', unknown: 'sin datos suficientes' }[A.zone || 'unknown'];
       const INFO = {
+        cycle: (() => {
+          const C = s.cycle || {};
+          const FASE_GUIA = {
+            menstrual: 'si hay molestias o calambres, prioriza movimiento suave y calentamiento largo; si te sientes bien, no hay contraindicación automática para entrenar normal.',
+            folicular: 'ventana favorable: suele haber mejor tolerancia a la intensidad y recuperación más rápida. Buen momento para sesiones de calidad y tests.',
+            ovulatoria: 'energía alta para muchas atletas. Algunos estudios asocian esta ventana con algo más de laxitud ligamentosa: cuida el calentamiento en terreno técnico o bajadas rápidas.',
+            'lútea': 'es fisiológicamente normal una FC en reposo algo más alta y una HRV algo más baja: no lo interpretes como mala recuperación ni sobreentrenamiento. El esfuerzo percibido puede subir, sobre todo con calor; favorece volumen constante sobre intensidad.',
+          };
+          const guia = FASE_GUIA[C.phase] || 'sin guía para la fase actual.';
+          return ['Ciclo menstrual y entrenamiento',
+            `<b>Hoy: fase ${C.phase || '-'}, día ${C.day_in_cycle || '-'}</b> del ciclo${C.predicted_cycle_length_d ? ` (largo estimado ~${C.predicted_cycle_length_d} días)` : ''}. ${guia} Los datos vienen del registro del ciclo en Garmin, con consentimiento explícito de la atleta — se puede revocar en cualquier momento y se borran. El sistema solo lo usa para contextualizar la recuperación, no para planificar ni para mostrar a terceros.`];
+        })(),
         readiness: ['Readiness — qué tan listo estás hoy',
           `Mezcla tu HRV de anoche (45 %), tus horas de sueño (30 %) y tu forma acumulada (25 %) en un 0-100. <b>Tu valor: ${R.score ?? '-'} (${R.label || '-'})</b>. Sobre 75 puedes hacer calidad; 55-75 normal; 35-55 mejor suave; bajo 35 el cuerpo pide descanso. No es una orden: es una señal más. El desglose con barras está en la tarjeta "Por qué este readiness".`],
         acwr: ['ACWR — carga aguda vs. crónica',
