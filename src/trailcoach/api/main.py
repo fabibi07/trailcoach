@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from trailcoach.api.context import athlete_id_ctx, resolve_athlete
 from trailcoach.api.views import router as views_router
 from trailcoach.core.config import settings
 from trailcoach.db.models import (
@@ -53,6 +54,23 @@ app.include_router(views_router)
 # Modo solo-lectura (compartir dashboard): bloquea escrituras en la API.
 # El Coach IA (POST /v1/ask) sigue permitido: no modifica datos del atleta.
 _READ_ONLY_ALLOWED = {("POST", "/v1/ask")}
+
+
+@app.middleware("http")
+async def athlete_context_middleware(request, call_next):
+    """Deja el athlete_id de la query en una contextvar para todo el request."""
+    token = None
+    raw = request.query_params.get("athlete_id")
+    if raw:
+        try:
+            token = athlete_id_ctx.set(UUID(raw))
+        except (ValueError, AttributeError):
+            token = athlete_id_ctx.set(None)
+    try:
+        return await call_next(request)
+    finally:
+        if token is not None:
+            athlete_id_ctx.reset(token)
 
 
 @app.middleware("http")
@@ -96,9 +114,18 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/v1/athletes")
+def list_athletes(db: DbSession):
+    """Lista de atletas para el selector (sin datos sensibles)."""
+    return [
+        {"id": str(a.id), "display_name": a.display_name, "sex": a.sex}
+        for a in db.query(Athlete).order_by(Athlete.created_at).all()
+    ]
+
+
 @app.get("/v1/athlete")
 def get_athlete(db: DbSession):
-    athlete = db.query(Athlete).first()
+    athlete = resolve_athlete(db)
     if not athlete:
         raise HTTPException(404, "No athlete configured")
     return {
@@ -118,7 +145,8 @@ def list_activities(
     limit: int = 50,
     offset: int = 0,
 ):
-    q = db.query(Activity)
+    athlete = resolve_athlete(db)
+    q = db.query(Activity).filter(Activity.athlete_id == athlete.id)
     if from_date:
         q = q.filter(activity_day() >= from_date)
     if to_date:
@@ -322,7 +350,10 @@ def weekly_volume(db: DbSession, weeks: int = 12):
     start = datetime.combine(today - timedelta(weeks=weeks), datetime.min.time())
     activities = (
         db.query(Activity)
-        .filter(Activity.start_time_utc >= start)
+        .filter(
+            Activity.athlete_id == resolve_athlete(db).id,
+            Activity.start_time_utc >= start,
+        )
         .order_by(Activity.start_time_utc)
         .all()
     )
@@ -361,7 +392,9 @@ def get_pmc(
     to_date: date | None = None,
 ):
     """Performance Management Chart data (CTL/ATL/TSB)."""
-    q = db.query(TrainingMetricDaily).order_by(TrainingMetricDaily.date)
+    q = db.query(TrainingMetricDaily).filter(
+        TrainingMetricDaily.athlete_id == resolve_athlete(db).id
+    ).order_by(TrainingMetricDaily.date)
     if from_date:
         q = q.filter(TrainingMetricDaily.date >= from_date)
     if to_date:
@@ -399,7 +432,7 @@ def _tsb_label(tsb: float | None) -> str:
 def athlete_state():
     """Summarised athlete state for the AI Coach."""
     with get_db() as db:
-        athlete = db.query(Athlete).first()
+        athlete = resolve_athlete(db)
         if athlete is None:
             raise HTTPException(404, "No athlete configured")
         return athlete_state_data(db, athlete)
@@ -631,7 +664,7 @@ def athlete_state_data(db, athlete: Athlete) -> dict:
 @app.get("/v1/athlete-thresholds")
 def list_thresholds(db: DbSession):
     """Return the versioned threshold history for the configured athlete."""
-    athlete = db.query(Athlete).first()
+    athlete = resolve_athlete(db)
     if not athlete:
         raise HTTPException(404, "No athlete configured")
     rows = (
@@ -659,7 +692,7 @@ def weekly_load(db: DbSession, weeks: int = 12):
     from collections import defaultdict
     from typing import Any
 
-    athlete = db.query(Athlete).first()
+    athlete = resolve_athlete(db)
     if not athlete:
         raise HTTPException(404, "No athlete configured")
     today = date.today()

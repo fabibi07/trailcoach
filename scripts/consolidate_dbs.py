@@ -23,8 +23,18 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [
     # (etiqueta, db, raw_root, processed_root) — la primera es la base
     ("fabian", ROOT / "data" / "trailcoach.db", ROOT / "data" / "raw", ROOT / "data" / "processed"),
-    ("esteban", ROOT / "data" / "trailcoach_esteban.db", ROOT / "data" / "raw_esteban", ROOT / "data" / "processed_esteban"),
-    ("ale", ROOT / "data" / "trailcoach_ale.db", ROOT / "data" / "raw_ale", ROOT / "data" / "processed_ale"),
+    (
+        "esteban",
+        ROOT / "data" / "trailcoach_esteban.db",
+        ROOT / "data" / "raw_esteban",
+        ROOT / "data" / "processed_esteban",
+    ),
+    (
+        "ale",
+        ROOT / "data" / "trailcoach_ale.db",
+        ROOT / "data" / "raw_ale",
+        ROOT / "data" / "processed_ale",
+    ),
 ]
 
 CENTRAL_DB = ROOT / "data" / "trailcoach_central.db"
@@ -61,7 +71,7 @@ def merge_db(base: sqlite3.Connection, src_path: Path, label: str) -> dict[str, 
         if not cols:
             continue
         collist = ",".join(f'"{c}"' for c in cols)
-        rows = src.execute(f"select {collist} from \"{table}\"").fetchall()
+        rows = src.execute(f'select {collist} from "{table}"').fetchall()
         if not rows:
             continue
 
@@ -69,7 +79,7 @@ def merge_db(base: sqlite3.Connection, src_path: Path, label: str) -> dict[str, 
         existing_keys: set[tuple] = set()
         if dedupe:
             key_idx = [cols.index(k) for k in dedupe]
-            for r in base.execute(f"select {collist} from \"{table}\"").fetchall():
+            for r in base.execute(f'select {collist} from "{table}"').fetchall():
                 existing_keys.add(tuple(r[i] for i in key_idx))
 
         inserted = 0
@@ -83,9 +93,7 @@ def merge_db(base: sqlite3.Connection, src_path: Path, label: str) -> dict[str, 
                     continue
                 existing_keys.add(key)
             try:
-                base.execute(
-                    f'insert into "{table}" ({collist}) values ({placeholders})', row
-                )
+                base.execute(f'insert into "{table}" ({collist}) values ({placeholders})', row)
                 inserted += 1
             except sqlite3.IntegrityError as exc:
                 skipped += 1
@@ -146,7 +154,15 @@ def main() -> int:
     print()
     print("=== validacion central ===")
     con = sqlite3.connect(CENTRAL_DB)
-    for table in ("athlete", "activity", "source_activity", "wellness_daily", "daily_load", "raw_file", "metric_capability"):
+    for table in (
+        "athlete",
+        "activity",
+        "source_activity",
+        "wellness_daily",
+        "daily_load",
+        "raw_file",
+        "metric_capability",
+    ):
         n = con.execute(f'select count(*) from "{table}"').fetchone()[0]
         print(f"  {table}: {n}")
     esperado = {}
@@ -157,7 +173,8 @@ def main() -> int:
         src.close()
     total_central = con.execute("select count(*) from activity").fetchone()[0]
     suma = sum(esperado.values())
-    print(f"  actividades: central={total_central} esperado={suma} -> {'OK' if total_central == suma else 'ERROR'}")
+    estado = 'OK' if total_central == suma else 'ERROR'
+    print(f'  actividades: central={total_central} esperado={suma} -> {estado}')
     for r in con.execute("select id, display_name from athlete"):
         n = con.execute("select count(*) from activity where athlete_id=?", (r[0],)).fetchone()[0]
         print(f"  atleta {r[1]}: {n} actividades")

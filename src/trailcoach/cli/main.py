@@ -532,7 +532,7 @@ def set_consent(athlete_id: str, menstrual: str):
                 .first()
             )
             if account is not None and (account.cursor_json or {}).get("menstrual_cycle"):
-                cursor = dict(account.cursor_json)
+                cursor = dict(account.cursor_json or {})
                 cursor.pop("menstrual_cycle", None)
                 account.cursor_json = cursor
                 purgado = True

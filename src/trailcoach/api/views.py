@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from trailcoach.api.context import resolve_athlete
 from trailcoach.core.config import settings
 from trailcoach.db.models import (
     Activity,
@@ -47,10 +48,7 @@ _stream_cache: OrderedDict[str, dict[str, np.ndarray]] = OrderedDict()
 
 
 def _athlete(db: Session) -> Athlete:
-    athlete = db.query(Athlete).first()
-    if athlete is None:
-        raise HTTPException(404, "No athlete configured")
-    return athlete
+    return resolve_athlete(db)
 
 
 def _streams(ss: ActivityStreamSet, cols: tuple[str, ...]) -> dict[str, np.ndarray] | None:

@@ -119,6 +119,7 @@
 <body>
   <header class="app-header">
     <h1>TrailCoach <span class="muted app-subtitle">Fase 2 — Training Engine + UI</span></h1>
+<select id="athlete-select" style="display:none;margin-left:.5rem;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.3rem .5rem"></select>
     <div class="sync-area">
       <button id="sync-btn" class="primary" onclick="startSync()">Sincronizar ahora</button>
       <span id="sync-status" class="muted"></span>
@@ -349,8 +350,19 @@
     }
     function fmtDate(iso) { return iso ? new Date(iso).toLocaleDateString('es-CL') : '-'; }
 
+    function selectedAthleteId() {
+      return localStorage.getItem('trailcoach_athlete_id') || '';
+    }
+
+    function withAthlete(url) {
+      const aid = selectedAthleteId();
+      if (!aid || !url.startsWith('/v1/')) return url;
+      if (url.includes('athlete_id=')) return url;
+      return url + (url.includes('?') ? '&' : '?') + 'athlete_id=' + encodeURIComponent(aid);
+    }
+
     async function fetchJson(url, options) {
-      const resp = await fetch(url, options);
+      const resp = await fetch(withAthlete(url), options);
       const text = await resp.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch (_) {}
@@ -1192,6 +1204,29 @@ let pmcDataCache = null;
         container.appendChild(el);
       });
     }
+
+    async function initAthleteSelector() {
+      try {
+        const resp = await fetch('/v1/athletes');
+        const athletes = await resp.json();
+        const sel = document.getElementById('athlete-select');
+        if (!sel || !Array.isArray(athletes) || athletes.length < 2) return;
+        sel.innerHTML = athletes.map(a => `<option value="${a.id}">${a.display_name || a.id.slice(0, 8)}</option>`).join('');
+        const saved = selectedAthleteId();
+        if (saved && athletes.some(a => a.id === saved)) {
+          sel.value = saved;
+        } else {
+          sel.value = athletes[0].id;
+          localStorage.setItem('trailcoach_athlete_id', athletes[0].id);
+        }
+        sel.style.display = '';
+        sel.addEventListener('change', () => {
+          localStorage.setItem('trailcoach_athlete_id', sel.value);
+          location.reload();
+        });
+      } catch (_) { /* selector opcional */ }
+    }
+    initAthleteSelector();
 
     async function loadActivities() {
       const container = document.getElementById('activities');
