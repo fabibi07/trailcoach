@@ -20,7 +20,11 @@ SYSTEM_PROMPT = (
     "(cycle), tenlo en cuenta: en fase lutea es fisiologicamente normal una FC en reposo "
     "algo mayor y una HRV algo menor; no lo "
     "interpretes como mala recuperacion ni sobreentrenamiento. Nunca menciones el ciclo "
-    "si el usuario no pregunta por ello, solo usalo para contextualizar."
+    "si el usuario no pregunta por ello, solo usalo para contextualizar. "
+    "Importante sobre deportes: las actividades tienen campo sport. Si preguntan por "
+"correr/running/carrera considera SOLO running y trail_running (nunca ciclismo ni "
+"caminata); si preguntan por ciclismo solo cycling; etc. Si la pregunta es ambigua, "
+"aclara que deportes incluiste en la cuenta."
 )
 
 
@@ -50,6 +54,20 @@ def _log_usage(usage: dict[str, Any], path: Path = USAGE_LOG) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(usage) + "\n")
+
+
+def today_usage(path: Path = USAGE_LOG) -> dict[str, Any]:
+    """Consultas de hoy segun el registro local (fecha UTC)."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    n = 0
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                if str(json.loads(line).get("ts", "")).startswith(today):
+                    n += 1
+            except json.JSONDecodeError:
+                continue
+    return {"date": today, "questions": n}
 
 
 def monthly_usage(path: Path = USAGE_LOG, month: str | None = None) -> dict[str, Any]:
@@ -250,6 +268,42 @@ def _call(provider: str, model: str, key: str, prompt: str) -> tuple[str, int, i
     )
 
 
+GEMINI_FALLBACK_CHAIN = (
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+)
+
+
+def _call_gemini_chain(
+    chain: list[str], key: str, prompt: str
+) -> tuple[str | None, int, int, str, str | None]:
+    """Recorre la cadena de modelos Gemini hasta que uno responda.
+
+    Devuelve (respuesta, tokens_in, tokens_out, modelo_usado, ultimo_error).
+    Los errores transitorios del servicio (429/503/timeout/404 de alias retirado)
+    saltan al siguiente modelo; un error inesperado en todos devuelve el ultimo.
+    """
+    import httpx
+
+    last_err: str | None = None
+    for model in chain:
+        try:
+            answer, tin, tout = _call("gemini", model, key, prompt)
+            return answer, tin, tout, model, None
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            last_err = f"{model}: HTTP {code}"
+            if code in (404, 429, 500, 503):
+                continue
+            break
+        except httpx.HTTPError as exc:
+            last_err = f"{model}: {exc}"
+            continue
+    return None, 0, 0, chain[0], last_err
+
+
 def ask(question: str, context: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
@@ -274,10 +328,26 @@ def ask(question: str, context: dict[str, Any]) -> dict[str, Any]:
             "provider": provider,
             "error": f"Coach IA sin configurar: falta {var} en .env.",
         }
-    try:
-        answer, tin, tout = _call(provider, model, secret.get_secret_value(), prompt)
-    except httpx.HTTPError as exc:
-        return {"answer": None, "provider": provider, "error": f"Error del proveedor: {exc}"}
+    if provider == "gemini":
+        # cadena de respaldo: los alias -latest y los modelos 3.x fallan de forma
+        # intermitente (503/429) por saturacion del servicio. Los flash-lite tienen
+        # la cuota gratuita mas generosa (500 RPD), los flash no-lite solo ~20 RPD,
+        # por eso van al final de la cadena.
+        chain = [model] + [m for m in GEMINI_FALLBACK_CHAIN if m != model]
+        answer, tin, tout, model, last_err = _call_gemini_chain(
+            chain, secret.get_secret_value(), prompt
+        )
+        if answer is None:
+            return {
+                "answer": None,
+                "provider": provider,
+                "error": f"Error del proveedor: {last_err}",
+            }
+    else:
+        try:
+            answer, tin, tout = _call(provider, model, secret.get_secret_value(), prompt)
+        except httpx.HTTPError as exc:
+            return {"answer": None, "provider": provider, "error": f"Error del proveedor: {exc}"}
     usage = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "model": model,

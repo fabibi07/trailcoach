@@ -360,19 +360,17 @@ def get_timeseries(
 
 
 @app.get("/v1/weekly-volume")
-def weekly_volume(db: DbSession, weeks: int = 12, group_by: str = "week"):
+def weekly_volume(db: DbSession, weeks: int = 12, group_by: str = "week", sport: str | None = None):
     """Aggregated weekly volume for charts."""
     today = date.today()
     start = datetime.combine(today - timedelta(weeks=weeks), datetime.min.time())
-    activities = (
-        db.query(Activity)
-        .filter(
-            Activity.athlete_id == resolve_athlete(db).id,
-            Activity.start_time_utc >= start,
-        )
-        .order_by(Activity.start_time_utc)
-        .all()
+    q = db.query(Activity).filter(
+        Activity.athlete_id == resolve_athlete(db).id,
+        Activity.start_time_utc >= start,
     )
+    if sport:
+        q = q.filter(Activity.sport == sport)
+    activities = q.order_by(Activity.start_time_utc).all()
     from collections import defaultdict
     from typing import Any
 

@@ -331,6 +331,7 @@
       <div style="margin-bottom:.5rem">
         <button class="tab active" id="vol-week-btn" style="padding:.25rem .8rem">Semana</button>
         <button class="tab" id="vol-month-btn" style="padding:.25rem .8rem">Mes</button>
+        <select id="vol-sport" title="Filtrar por deporte" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.25rem .4rem;font-size:.85rem;margin-left:.4rem"><option value="">Todos los deportes</option></select>
       </div>
       <div id="volume-summary">Cargando...</div>
     </div>
@@ -465,7 +466,7 @@
       dashboard: loadDashboard,
       activity: () => { loadActivities();
       loadVolumeSummary();
-      populateSportFilter(); loadDedupeReviews(); },
+      populateSportFilter(); populateVolSport(); loadDedupeReviews(); },
       recovery: loadRecovery,
       race: loadRace,
       best: loadBest,
@@ -1243,6 +1244,10 @@ let pmcDataCache = null;
       const parts = [];
       if (u) parts.push(`Esta respuesta: ${u.input_tokens} tokens enviados + ${u.output_tokens} recibidos ≈ ${usd(u.cost_usd)}.`);
       if (m) parts.push(`Este mes: ${m.questions} preguntas, ${m.input_tokens + m.output_tokens} tokens ≈ ${usd(m.cost_usd)} (estimado; el cobro real está en la consola del proveedor de IA configurado).`);
+            if (m && m.today) {
+        const quota = m.free_tier_reference ? m.free_tier_reference.flash_lite_rpd : 500;
+        parts.push(`Hoy: ${m.today.questions} consultas (el plan gratuito de flash-lite permite ~${quota}/dia).`);
+      }
       document.getElementById('coach-usage').textContent = parts.join(' ');
     }
     fetch('/v1/ask/usage').then(r => r.json()).then(m => renderUsage(null, m)).catch(() => {});
@@ -1413,7 +1418,9 @@ let pmcDataCache = null;
       const el = document.getElementById('volume-summary');
       if (!el) return;
       try {
-        const data = await fetchJson('/v1/weekly-volume?weeks=104&group_by=' + volGroupBy);
+        const sportSel = document.getElementById('vol-sport');
+        const sportQ = sportSel && sportSel.value ? '&sport=' + encodeURIComponent(sportSel.value) : '';
+        const data = await fetchJson('/v1/weekly-volume?weeks=104&group_by=' + volGroupBy + sportQ);
         if (!Array.isArray(data) || !data.length) { el.textContent = 'Sin actividades en el período.'; return; }
         const rows = data.slice(-12).reverse();
         const fmtDelta = (cur, prev) => {
@@ -1472,6 +1479,18 @@ let pmcDataCache = null;
         sportsPopulated = true;
       } catch (_) {}
     }
+    async function populateVolSport() {
+      try {
+        const deportes = await fetchJson('/v1/sports');
+        const sel = document.getElementById('vol-sport');
+        if (!sel || !Array.isArray(deportes)) return;
+        const actual = sel.value;
+        sel.innerHTML = '<option value="">Todos los deportes</option>' + deportes.map(d => `<option value="${d}">${sportEs(d)}</option>`).join('');
+        sel.value = actual;
+      } catch (_) {}
+    }
+    document.getElementById('vol-sport')?.addEventListener('change', () => loadVolumeSummary());
+
     document.getElementById('act-filter-apply')?.addEventListener('click', () => {
       activityFilters.sport = document.getElementById('act-filter-sport').value;
       activityFilters.from = document.getElementById('act-filter-from').value;

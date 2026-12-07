@@ -797,9 +797,20 @@ def coach_overview() -> dict[str, Any]:
 @router.get("/v1/ask/usage")
 def ask_usage() -> dict[str, Any]:
     """Consumo de tokens del Coach IA en el mes actual (registro local)."""
-    from trailcoach.ai.coach import monthly_usage
+    from trailcoach.ai.coach import monthly_usage, today_usage
 
-    return monthly_usage()
+    out = monthly_usage()
+    out["today"] = today_usage()
+    # referencia de cuota gratuita (plan sin facturacion de AI Studio):
+    # flash-lite ~500 consultas/dia por proyecto; los flash no-lite solo ~20.
+    out["free_tier_reference"] = {
+        "flash_lite_rpd": 500,
+        "note": (
+            "Cuota gratuita aproximada de Gemini flash-lite: 500 consultas/dia "
+            "por proyecto (se reinicia medianoche hora del Pacifico)."
+        ),
+    }
+    return out
 
 
 @router.post("/v1/ask")
