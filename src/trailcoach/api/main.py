@@ -344,7 +344,7 @@ def get_timeseries(
 
 
 @app.get("/v1/weekly-volume")
-def weekly_volume(db: DbSession, weeks: int = 12):
+def weekly_volume(db: DbSession, weeks: int = 12, group_by: str = "week"):
     """Aggregated weekly volume for charts."""
     today = date.today()
     start = datetime.combine(today - timedelta(weeks=weeks), datetime.min.time())
@@ -366,9 +366,12 @@ def weekly_volume(db: DbSession, weeks: int = 12):
     for a in activities:
         if a.start_time_utc is None:
             continue
-        # ISO calendar week: YYYY-WNN
-        y, w, _ = a.start_time_utc.isocalendar()
-        key = f"{y}-W{w:02d}"
+        if group_by == "month":
+            key = a.start_time_utc.strftime("%Y-%m")
+        else:
+            # ISO calendar week: YYYY-WNN
+            y, w, _ = a.start_time_utc.isocalendar()
+            key = f"{y}-W{w:02d}"
         weeks_agg[key]["duration_s"] += float(a.duration_elapsed_s) if a.duration_elapsed_s else 0
         weeks_agg[key]["distance_m"] += float(a.distance_m) if a.distance_m else 0
         weeks_agg[key]["ascent_m"] += float(a.ascent_m) if a.ascent_m else 0
@@ -376,6 +379,7 @@ def weekly_volume(db: DbSession, weeks: int = 12):
     return [
         {
             "week": key,
+            "period": key,
             "duration_h": round(v["duration_s"] / 3600, 2),
             "distance_km": round(v["distance_m"] / 1000, 2),
             "ascent_m": v["ascent_m"],
