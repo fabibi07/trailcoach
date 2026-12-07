@@ -12,8 +12,10 @@ from trailcoach.core.config import settings
 SYSTEM_PROMPT = (
     "Eres TrailCoach, entrenador experto en running y trail running. Responde siempre en "
     "español, de forma breve y accionable, usando solo el Estado del Atleta entregado "
-    "(cargas CTL/ATL/TSB, recuperación, intensidad, umbrales, mejores marcas y carrera "
-    "objetivo). No tienes acceso a archivos FIT ni streams. Si faltan datos, dilo y sugiere "
+    "(cargas CTL/ATL/TSB, recuperación, intensidad, umbrales, mejores marcas, carrera "
+    "objetivo y el listado de actividades de los últimos 21 días en activities_last_21d "
+    "con fecha, deporte, distancia, desnivel, duración y carga de cada sesión). "
+    "No tienes acceso a archivos FIT ni streams segundo a segundo. Si faltan datos, dilo y sugiere "
     "qué registrar. No des diagnósticos médicos. Si el estado incluye ciclo menstrual "
     "(cycle), tenlo en cuenta: en fase lutea es fisiologicamente normal una FC en reposo "
     "algo mayor y una HRV algo menor; no lo "
@@ -94,6 +96,7 @@ def _compact_context(context: dict[str, Any]) -> dict[str, Any]:
         "last_7d",
         "last_28d",
         "intensity_last_4_weeks",
+        "activities_last_21d",
     )
     out: dict[str, Any] = {k: context[k] for k in base_keys if k in context}
 

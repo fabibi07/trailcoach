@@ -814,4 +814,36 @@ def ask_coach(body: AskIn) -> dict[str, Any]:
         context["intensity_last_4_weeks"] = weekly_intensity(weeks=4)
         rec = wellness_series(db, athlete.id, 14, date.today())
         context["recovery_last_14d"] = rec
+        # actividades recientes: el coach debe poder responder por km,
+        # desnivel y tiempo de cada sesion (feedback Esteban 2026-12-07)
+        desde = datetime.combine(date.today() - timedelta(days=21), datetime.min.time())
+        acts = (
+            db.query(Activity, ActivityLoad)
+            .outerjoin(
+                ActivityLoad,
+                (ActivityLoad.activity_id == Activity.id) & ActivityLoad.is_primary.is_(True),
+            )
+            .filter(
+                Activity.athlete_id == athlete.id,
+                Activity.superseded_by.is_(None),
+                Activity.start_time_utc >= desde,
+            )
+            .order_by(Activity.start_time_utc.desc())
+            .limit(30)
+            .all()
+        )
+        context["activities_last_21d"] = [
+            {
+                "date": activity_day_py(a).isoformat(),
+                "sport": a.sport,
+                "name": a.name,
+                "distance_km": round(a.distance_m / 1000, 2) if a.distance_m else 0,
+                "ascent_m": round(a.ascent_m) if a.ascent_m else 0,
+                "duration_min": round(a.duration_elapsed_s / 60) if a.duration_elapsed_s else 0,
+                "load": (
+                    round(float(al.value), 1) if al is not None and al.value is not None else None
+                ),
+            }
+            for a, al in acts
+        ]
     return ask(body.question, context)
