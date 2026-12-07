@@ -700,9 +700,12 @@ let pmcDataCache = null;
             ovulatoria: 'energía alta para muchas atletas. Algunos estudios asocian esta ventana con algo más de laxitud ligamentosa: cuida el calentamiento en terreno técnico o bajadas rápidas.',
             'lútea': 'es fisiológicamente normal una FC en reposo algo más alta y una HRV algo más baja: no lo interpretes como mala recuperación ni sobreentrenamiento. El esfuerzo percibido puede subir, sobre todo con calor; favorece volumen constante sobre intensidad.',
           };
-          const guia = FASE_GUIA[C.phase] || 'sin guía para la fase actual.';
+          const lineas = ['menstrual', 'folicular', 'ovulatoria', 'lútea'].map(f => {
+            const es = f === C.phase;
+            return `<div style="${es ? '' : 'opacity:.75'}"><b>${f}${es ? ' ← fase actual' : ''}:</b> ${FASE_GUIA[f]}</div>`;
+          }).join('');
           return ['Ciclo menstrual y entrenamiento',
-            `<b>Hoy: fase ${C.phase || '-'}, día ${C.day_in_cycle || '-'}</b> del ciclo${C.predicted_cycle_length_d ? ` (largo estimado ~${C.predicted_cycle_length_d} días)` : ''}. ${guia} Los datos vienen del registro del ciclo en Garmin, con consentimiento explícito de la atleta — se puede revocar en cualquier momento y se borran. El sistema solo lo usa para contextualizar la recuperación, no para planificar ni para mostrar a terceros.`];
+            `<b>Hoy: fase ${C.phase || '-'}, día ${C.day_in_cycle || '-'}</b> del ciclo${C.predicted_cycle_length_d ? ` (largo estimado ~${C.predicted_cycle_length_d} días)` : ''}.<div style="margin-top:.4rem">${lineas}</div><div class="muted" style="margin-top:.4rem">Los datos vienen del registro del ciclo en Garmin, con consentimiento explícito de la atleta — se puede revocar en cualquier momento y se borran. El sistema solo lo usa para contextualizar la recuperación, no para planificar ni para mostrar a terceros.</div>`];
         })(),
         readiness: ['Readiness — qué tan listo estás hoy',
           `Mezcla tu HRV de anoche (45 %), tus horas de sueño (30 %) y tu forma acumulada (25 %) en un 0-100. <b>Tu valor: ${R.score ?? '-'} (${R.label || '-'})</b>. Sobre 75 puedes hacer calidad; 55-75 normal; 35-55 mejor suave; bajo 35 el cuerpo pide descanso. No es una orden: es una señal más. El desglose con barras está en la tarjeta "Por qué este readiness".`],
@@ -1325,7 +1328,8 @@ let pmcDataCache = null;
     function renderVolumeChart(rowsAsc, rowsDesc) {
       const el = document.getElementById('volume-chart');
       if (!el || typeof echarts === 'undefined') return;
-      if (!volumeChart) volumeChart = echarts.init(el);
+      if (volumeChart) { volumeChart.dispose(); volumeChart = null; }
+      volumeChart = echarts.init(el);
       const MET = {
         distance_km: { label: 'Distancia', unit: 'km', fmt: v => v.toFixed(1) },
         duration_h: { label: 'Tiempo', unit: 'h', fmt: v => v.toFixed(1) },
@@ -1361,7 +1365,6 @@ let pmcDataCache = null;
         const data = await fetchJson('/v1/weekly-volume?weeks=104&group_by=' + volGroupBy);
         if (!Array.isArray(data) || !data.length) { el.textContent = 'Sin actividades en el período.'; return; }
         const rows = data.slice(-12).reverse();
-        renderVolumeChart(data.slice(-12), rows);
         const fmtDelta = (cur, prev) => {
           if (!prev) return '<span style="color:var(--muted)">-</span>';
           const d = ((cur - prev) / prev) * 100;
@@ -1392,6 +1395,7 @@ let pmcDataCache = null;
             </tr>`;
           }).join('')}</tbody></table></div></details>
           <p class="help" style="margin-top:.4rem">Δ = variación vs período anterior. Amarillo si subiste más de 15%: revisa que la progresión sea segura (ACWR en Resumen).</p>`;
+        renderVolumeChart(data.slice(-12), rows);
         el.querySelectorAll('[data-volmet]').forEach(btn => {
           btn.addEventListener('click', () => {
             volMetric = btn.dataset.volmet;
