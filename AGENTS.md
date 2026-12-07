@@ -27,7 +27,7 @@ Completado:
 - **Fase B1**: modelos `User`, `CoachAthleteAccess`, `SyncJob` + columnas `athlete.user_id/status/onboarding_status` (migración `b1a2c3d4e5f6` aplicada a las 3 BD).
 
 Pendiente (orden recomendado):
-- **B2**: consolidar las 3 BD SQLite en una central preservando UUIDs; raw/processed a carpetas por `athlete_id`. Prerequisito de todo lo demás.
+- ~~**B2**~~ **HECHO**: `scripts/consolidate_dbs.py` genera `data/trailcoach_central.db` (+`raw_central`/`processed_central`) fusionando las 3 BD — validado 1625/1625 actividades, FKs íntegras. Los UUID se preservan; `metric_capability` se deduplica por (source, metric). **Las instancias siguen usando sus BD propias**: la central aún no la lee nadie hasta B4.
 - **B3**: login Google OIDC (Authlib), sesiones firmadas, autorización por endpoint. Hoy NO hay auth: no exponer la app fuera de localhost/tailnet.
 - **B4**: refactor API — `_athlete()` en `api/views.py` y `db.query(Athlete).first()` en `api/main.py` asumen un solo atleta; resolver por contexto/permiso.
 - **B5**: vista resumen de entrenador (grilla con readiness/CTL/ACWR/alertas por atleta).
